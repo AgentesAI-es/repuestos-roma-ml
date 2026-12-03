@@ -37,8 +37,9 @@ flowchart TD
     aprobado["<b>Aprobar</b><br/>status = aprobado"]
     editado["<b>Editar</b><br/>status = editado"]
     guardar["<b>HM-ML</b><br/>10. Guarda el texto final y quién revisó<br/>(solo si la fila sigue pendiente)"]
+    q_pub_rev{"¿ML_RESPUESTA_PUBLICA = true?"}
     nota_final["<b>CHATWOOT</b><br/>11. Nota privada con la respuesta final<br/>Si Chatwoot falla, la fila vuelve a pendiente"]
-    postear["<b>MERCADO LIBRE</b><br/>Publicar la respuesta aprobada<br/>PENDIENTE · hoy aprobar no publica nada"]
+    postear["<b>CHATWOOT → MERCADO LIBRE</b><br/>11. Mensaje público con el texto final → ML lo publica<br/>⚠ no se puede deshacer · si Chatwoot falla, la fila vuelve a pendiente"]
 
     pregunta --> inbox
     inbox -- dispara --> bot
@@ -62,8 +63,9 @@ flowchart TD
     q_cambio -- Sí --> editado
     aprobado --> guardar
     editado --> guardar
-    guardar --> nota_final
-    nota_final -. a futuro .-> postear
+    guardar --> q_pub_rev
+    q_pub_rev -- No --> nota_final
+    q_pub_rev -- Sí --> postear
 
     classDef ml fill:#fff3bf,stroke:#f08c00,color:#000
     classDef cw fill:#d0ebff,stroke:#1c7ed6,color:#000
@@ -75,7 +77,7 @@ flowchart TD
     class inbox,bot,publica,privada_sin,nota_final cw
     class agente fw
     class contexto,compat,nota_ctx api
-    class enviar,q_rev,q_pub,pendiente,panel,q_cambio,aprobado,editado,guardar hm
+    class enviar,q_rev,q_pub,q_pub_rev,pendiente,panel,q_cambio,aprobado,editado,guardar hm
     class apiml,jev,autopartes ext
 ```
 
@@ -100,8 +102,8 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `CHATWOOT_URL`        | URL de Chatwoot: desde donde se embebe el panel y a donde van las respuestas y notas |
 | `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita |
 | `CHATWOOT_TIMEOUT_MS` | Timeout de Chatwoot (default `8000`)                               |
-| `ML_RESPUESTA_PUBLICA`| `true` = una respuesta sin revisión sale pública y se publica en ML. Default `false`: todo nota privada |
-| `FORZAR_REVISION`     | `true` = todo lo que manda el agente va a la cola de revisión (nota privada), aunque pida `revision: false`. Default `false` |
+| `ML_RESPUESTA_PUBLICA`| `true` = se publica en ML una respuesta del agente sin revisión, y la que se aprueba o edita en el panel. Default `false`: todo nota privada |
+| `FORZAR_REVISION`     | `true` = todo lo que manda el agente va a la cola de revisión (nota privada), aunque pida `revision: false`. Con `ML_RESPUESTA_PUBLICA=true`, solo se publica lo que se aprueba en el panel. Default `false` |
 | `CHATWOOT_ACCOUNT_ID` | Cuenta de Chatwoot cuyos agentes pueden entrar (ej. `3`)           |
 | `SESSION_SECRET`      | Firma de la cookie de sesión. Vacía = sesiones se pierden al reiniciar |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | Basic Auth para acceso directo fuera de Chatwoot |
@@ -199,7 +201,7 @@ Mientras las respuestas del agente sean notas privadas en Chatwoot (fase de desa
 
 En la bandeja, toda la card es el link al detalle: con un clic se abre en un modal sobre la lista (el mismo detalle con `?embed=1`, en un iframe; al cerrarlo, si se resolvió algo adentro, la lista se recarga). Ctrl+clic lo abre en otra pestaña. Las pendientes muestran la propuesta entera y un botón **Aprobar** que la aprueba tal cual y vuelve a la lista (`volver`, solo rutas del mismo sitio).
 
-El detalle de la pregunta es una conversación: las preguntas anteriores del comprador en esa publicación (API de ML con `item_id` + `buyer_id`), la actual y sus respuestas, en una card del alto de la pantalla donde solo scrollea el chat. Si la respuesta del agente está pendiente, abajo hay un cuadro de respuesta cargado con la propuesta. Aprobar o editar (`POST /api/revision`) registra la decisión con el nombre del agente de Chatwoot (o el usuario del Basic Auth si se entró directo) y **no publica nada en Mercado Libre**. Es un solo form que manda el texto del cuadro, y **el servidor decide el estado**: si no cambió, `aprobado`; si cambió, `editado`. En los dos casos deja una nota privada en Chatwoot con el texto final (necesita `CHATWOOT_BOT_TOKEN`). El orden importa: primero se toma la fila (UPDATE condicionado a `pendiente`, así dos personas a la vez no se pisan) y después va la nota; si Chatwoot falla, la fila vuelve a `pendiente`. Si la base falla, el panel sigue funcionando y muestra las preguntas sin datos del agente.
+El detalle de la pregunta es una conversación: las preguntas anteriores del comprador en esa publicación (API de ML con `item_id` + `buyer_id`), la actual y sus respuestas, en una card del alto de la pantalla donde solo scrollea el chat. Si la respuesta del agente está pendiente, abajo hay un cuadro de respuesta cargado con la propuesta. Aprobar o editar (`POST /api/revision`) registra la decisión con el nombre del agente de Chatwoot (o el usuario del Basic Auth si se entró directo). **Con `ML_RESPUESTA_PUBLICA=true` publica el texto final en Mercado Libre**: va como mensaje público en la conversación de Chatwoot, solo el texto (sin encabezado, lo lee el comprador) y en un único mensaje; quién lo revisó queda en la fila. Sin ella, no publica nada. Es un solo form que manda el texto del cuadro, y **el servidor decide el estado**: si no cambió, `aprobado`; si cambió, `editado`. Sin publicar, en los dos casos deja una nota privada en Chatwoot con el texto final. Las dos formas necesitan `CHATWOOT_BOT_TOKEN`. El orden importa: primero se toma la fila (UPDATE condicionado a `pendiente`, así dos personas a la vez no se pisan) y después va el mensaje; si Chatwoot falla, la fila vuelve a `pendiente`. Si la base falla, el panel sigue funcionando y muestra las preguntas sin datos del agente.
 
 ## Estructura
 

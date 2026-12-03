@@ -120,3 +120,33 @@ test('no existe: 404', async () => {
   vi.mocked(repo.filaPorId).mockResolvedValueOnce(null);
   await expect(resolverRevision('x', 'Juan')).rejects.toMatchObject({ status: 404 });
 });
+
+// --- Con ML_RESPUESTA_PUBLICA: lo revisado se publica en ML ---
+
+test('ML_RESPUESTA_PUBLICA: aprobar publica la propuesta como mensaje público, sin encabezado', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true });
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 778 }));
+  const r = await resolverRevision(fila.id, 'Juan');
+  expect(r).toMatchObject({ status: 'aprobado', respuestaEnviada: 'Sí, le va.', revisadoPor: 'Juan' });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe('https://chat.example.com/api/v1/accounts/3/conversations/6459/messages');
+  expect(JSON.parse(String(init?.body))).toEqual({ content: 'Sí, le va.', message_type: 'outgoing', private: false, content_type: 'text' });
+});
+
+test('ML_RESPUESTA_PUBLICA: editar publica el texto corregido, sin encabezado', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true });
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 779 }));
+  const r = await resolverRevision(fila.id, 'Juan', 'Sí, le va al Golf 94.');
+  expect(r).toMatchObject({ status: 'editado', respuestaEnviada: 'Sí, le va al Golf 94.' });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+  expect(body).toMatchObject({ content: 'Sí, le va al Golf 94.', private: false });
+});
+
+test('ML_RESPUESTA_PUBLICA: si falla la publicación, la fila vuelve a pendiente y sale 502', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true });
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 500 }));
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 502 });
+  expect(fila).toMatchObject({ status: 'pendiente', respuestaEnviada: null, revisadoPor: null, revisadoEn: null });
+});

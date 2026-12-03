@@ -9,9 +9,9 @@ import { SESSION_COOKIE, readSession } from '../../lib/auth';
  * pregunta. Recibe el form (sin JS) y resuelve la fila en la base propia.
  *
  * Un solo form: manda el texto del cuadro de respuesta y la API decide. Si
- * no cambió, queda aprobada; si cambió, editada (y deja una nota privada en
- * Chatwoot). Sin texto, se aprueba tal cual. No publica nada en Mercado Libre
- * (fase de desarrollo).
+ * no cambió, queda aprobada; si cambió, editada. Sin texto, se aprueba tal
+ * cual. Con `ML_RESPUESTA_PUBLICA` el texto final se publica en Mercado Libre;
+ * sin ella, queda como nota privada en Chatwoot (ver `resolverRevision`).
  * Vuelve al detalle con `?revision=` (ok) o `?revision_error=` (mensaje),
  * conservando `embed=1` si venía del modal. El "Aprobar" de la card de la
  * bandeja manda `volver` (la URL de la lista) y vuelve ahí.

@@ -1,4 +1,5 @@
 ---
+import { ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import AgentBadge from './AgentBadge.astro';
 import { REVISION_LABEL } from '../lib/agent-responses';
 import { formatDate, formatPrice, timeAgo, ML_STATUS_LABEL } from '../lib/format';
@@ -68,7 +69,7 @@ const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
             <input type="hidden" name="question_id" value={q.id} />
             {connectionId && <input type="hidden" name="connection" value={connectionId} />}
             <input type="hidden" name="volver" value={returnTo} />
-            <button type="submit" class="btn btn-sm btn-primary" data-loading="Aprobando…" title="Aprueba la propuesta del agente tal cual">
+            <button type="submit" class="btn btn-sm btn-primary" data-loading="Aprobando…" title={ML_RESPUESTA_PUBLICA ? 'Aprueba la propuesta del agente tal cual y la publica en Mercado Libre' : 'Aprueba la propuesta del agente tal cual'}>
               ✓ Aprobar
             </button>
           </form>

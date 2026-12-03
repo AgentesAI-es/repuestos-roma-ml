@@ -6,7 +6,7 @@
  * desde el detalle de la pregunta (`resolverRevision`). Las consultas están en
  * `revision-db.ts`.
  */
-import { CHATWOOT_BOT_TOKEN } from 'astro:env/server';
+import { CHATWOOT_BOT_TOKEN, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje } from './chatwoot';
 import { HttpError } from './errors';
 import * as repo from './revision-db';
@@ -79,10 +79,16 @@ export const encabezadoRevision = (status: 'aprobado' | 'editado', revisadoPor: 
  * ya estaba resuelta (dos personas a la vez no se pisan: la toma es un UPDATE
  * condicionado a `pendiente`).
  *
- * Deja una nota privada en la conversación de Chatwoot con el texto final. La
- * fila se toma primero y la nota va después: si Chatwoot falla, la fila vuelve
- * a `pendiente` y el error sale como 502, así nunca queda resuelta sin nota ni
- * dos notas por dos personas a la vez. No publica nada en Mercado Libre.
+ * Con `ML_RESPUESTA_PUBLICA`, el texto final sale como mensaje público en la
+ * conversación de Chatwoot, y el inbox de ML lo publica (no se puede deshacer):
+ * solo el texto, sin encabezado, porque lo lee el comprador; quién lo revisó
+ * queda en la fila. Un único mensaje: una nota aparte que fallara después de
+ * publicar devolvería la fila a `pendiente` y se podría publicar dos veces.
+ * Sin `ML_RESPUESTA_PUBLICA`, deja una nota privada con el texto final.
+ *
+ * La fila se toma primero y el mensaje va después: si Chatwoot falla, la fila
+ * vuelve a `pendiente` y el error sale como 502, así nunca queda resuelta sin
+ * mensaje ni hay dos mensajes por dos personas a la vez.
  */
 export async function resolverRevision(
   id: string,
@@ -119,8 +125,8 @@ export async function resolverRevision(
       await enviarMensaje({
         accountId: actual.cwAccountId!,
         conversationId: actual.cwConversationId!,
-        contenido: `${encabezadoRevision(status, revisadoPor)}\n\n${texto}`,
-        privado: true,
+        contenido: ML_RESPUESTA_PUBLICA ? texto : `${encabezadoRevision(status, revisadoPor)}\n\n${texto}`,
+        privado: !ML_RESPUESTA_PUBLICA,
         token: CHATWOOT_BOT_TOKEN!,
       });
     } catch (err) {
