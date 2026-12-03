@@ -56,6 +56,9 @@ export default defineConfig({
       // Token del bot. Si está vacío, enviar_respuesta usa el `context.bot_key` del
       // framework; aprobar/editar desde el panel lo necesita (ahí no hay bot_key).
       CHATWOOT_BOT_TOKEN: envField.string({ context: 'server', access: 'secret', optional: true }),
+      // Token de un usuario (no del bot, que da 401 al buscar): "Responder" lo usa para
+      // encontrar la conversación de la pregunta y para enviar la respuesta.
+      CHATWOOT_ADMIN_TOKEN: envField.string({ context: 'server', access: 'secret', optional: true }),
       CHATWOOT_TIMEOUT_MS: envField.number({ context: 'server', access: 'secret', default: 8000 }),
       // Un mensaje público en el inbox de ML se publica como respuesta en Mercado
       // Libre y no se puede deshacer. Apagado, todo sale como nota privada.

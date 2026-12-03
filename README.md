@@ -100,11 +100,12 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `DATABASE_URL`        | La arma el compose con lo anterior. En `npm run dev`, cargarla a mano. Vacía = panel sin datos del agente |
 | `TOOL_API_KEY`        | Key que manda el framework del agente a `/api/tool-execution` (`x-api-key` o `?apiKey=`). Vacía = tools deshabilitadas (503) |
 | `CHATWOOT_URL`        | URL de Chatwoot: desde donde se embebe el panel y a donde van las respuestas y notas |
+| `CHATWOOT_ADMIN_TOKEN` | Token de usuario de Chatwoot: "Responder" lo usa para encontrar la conversación y enviar |
 | `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita |
 | `CHATWOOT_TIMEOUT_MS` | Timeout de Chatwoot (default `8000`)                               |
 | `ML_RESPUESTA_PUBLICA`| `true` = se publica en ML una respuesta del agente sin revisión, y la que se aprueba o edita en el panel. Default `false`: todo nota privada |
 | `FORZAR_REVISION`     | `true` = todo lo que manda el agente va a la cola de revisión (nota privada), aunque pida `revision: false`. Con `ML_RESPUESTA_PUBLICA=true`, solo se publica lo que se aprueba en el panel. Default `false` |
-| `CHATWOOT_ACCOUNT_ID` | Cuenta de Chatwoot cuyos agentes pueden entrar (ej. `3`)           |
+| `CHATWOOT_ACCOUNT_ID` | Cuenta de Chatwoot cuyos agentes pueden entrar (ej. `3`); también donde "Responder" busca la conversación |
 | `SESSION_SECRET`      | Firma de la cookie de sesión. Vacía = sesiones se pierden al reiniciar |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | Basic Auth para acceso directo fuera de Chatwoot |
 
@@ -194,6 +195,18 @@ La tabla solo tiene lo que el agente mandó **pidiendo revisión**. El panel mue
 | Pendiente de revisión | fila con `status = pendiente`                                |
 | Respondida        | fila `aprobado` o `editado`, o la pregunta está `ANSWERED` en ML |
 | Sin responder     | el resto                                                         |
+
+La bandeja abre con el filtro **Desde** en los últimos 15 días (hora AR). "Quitar fechas" lo saca (`?from=`).
+
+### Responder a mano (`POST /api/responder`)
+
+En **Sin responder**, cada card tiene **Responder**: una persona escribe la respuesta y sale por la conversación de Chatwoot de esa pregunta.
+
+- La pregunta se vuelve a pedir a ML: si ya no está `UNANSWERED`, no se envía (409).
+- Una conversación agrupa varias preguntas del mismo comprador y publicación. Se filtran con `POST /conversations/filter` por el atributo `meli_item_id` (hasta 4 páginas) y de cada una se leen los mensajes (`GET /conversations/<id>/messages`, y los lotes más viejos con `?before=<id menor>`, hasta 10 por conversación o agotar el historial) buscando el mensaje **entrante** con `source_id` exactamente `meli_q_<id>`. La respuesta se envía a esa conversación como respuesta a ese mensaje (`content_attributes.in_reply_to`, solo visual). El mensaje público empieza con `Responder a <id>: `: el conector de ML ignora `in_reply_to` y sin ese prefijo publicaría en la pregunta sin responder más nueva de la conversación; con él publica en esa pregunta y lo saca del texto. Si ninguno coincide, no se manda nada (404).
+- Usa `CHATWOOT_ADMIN_TOKEN` (token de **usuario**; el del bot da 401 al buscar) y `CHATWOOT_ACCOUNT_ID`. Con `ML_RESPUESTA_PUBLICA=true` es un mensaje público (ML lo publica, pide confirmación, no se puede deshacer); sin ella, una nota privada con quién respondió.
+- Si el envío falla, la lista vuelve con el error y el form de esa pregunta reabierto con el borrador (guardado en `sessionStorage` del navegador al enviar, no en la URL ni en el servidor; `respuesta_q=<id>` indica cuál). Al enviar bien se descartan los borradores.
+- No escribe en `respuesta_agente`: la pregunta pasa a Respondidas cuando ML la marca `ANSWERED`.
 
 La pestaña **Aprobadas** muestra solo las respuestas del agente que una persona aprobó o editó (filas `aprobado` / `editado`), sacadas de la tabla como "Para revisar". **Respondidas** incluye además las que se contestaron directo en ML.
 
