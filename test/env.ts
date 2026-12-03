@@ -17,6 +17,7 @@ export let CHATWOOT_URL: string | undefined;
 export let CHATWOOT_BOT_TOKEN: string | undefined;
 export let CHATWOOT_TIMEOUT_MS: number;
 export let ML_RESPUESTA_PUBLICA: boolean;
+export let FORZAR_REVISION: boolean;
 export let ML_API_URL: string;
 export let ML_API_TOKEN: string | undefined;
 export let ERP_API_URL: string | undefined;
@@ -31,6 +32,7 @@ interface Env {
   ML_RESPUESTA_PUBLICA?: boolean;
   ERP_API_URL?: string;
   ERP_API_KEY?: string;
+  FORZAR_REVISION?: boolean;
 }
 
 export function setEnv(v: Env) {
@@ -42,6 +44,7 @@ export function setEnv(v: Env) {
   if ('ML_RESPUESTA_PUBLICA' in v) ML_RESPUESTA_PUBLICA = v.ML_RESPUESTA_PUBLICA!;
   if ('ERP_API_URL' in v) ERP_API_URL = v.ERP_API_URL;
   if ('ERP_API_KEY' in v) ERP_API_KEY = v.ERP_API_KEY;
+  if ('FORZAR_REVISION' in v) FORZAR_REVISION = v.FORZAR_REVISION!;
 }
 
 export function resetEnv() {
@@ -51,6 +54,7 @@ export function resetEnv() {
   CHATWOOT_BOT_TOKEN = undefined;
   CHATWOOT_TIMEOUT_MS = 8000;
   ML_RESPUESTA_PUBLICA = false;
+  FORZAR_REVISION = false;
   ML_API_URL = 'https://ml.example.com';
   ML_API_TOKEN = undefined;
   ERP_API_URL = undefined;

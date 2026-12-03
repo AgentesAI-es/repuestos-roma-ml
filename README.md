@@ -101,6 +101,7 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita |
 | `CHATWOOT_TIMEOUT_MS` | Timeout de Chatwoot (default `8000`)                               |
 | `ML_RESPUESTA_PUBLICA`| `true` = una respuesta sin revisión sale pública y se publica en ML. Default `false`: todo nota privada |
+| `FORZAR_REVISION`     | `true` = todo lo que manda el agente va a la cola de revisión (nota privada), aunque pida `revision: false`. Default `false` |
 | `CHATWOOT_ACCOUNT_ID` | Cuenta de Chatwoot cuyos agentes pueden entrar (ej. `3`)           |
 | `SESSION_SECRET`      | Firma de la cookie de sesión. Vacía = sesiones se pierden al reiniciar |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | Basic Auth para acceso directo fuera de Chatwoot |

@@ -132,6 +132,20 @@ test('con revisión la nota lleva el encabezado de pendiente; el registro guarda
   expect(registro).toHaveBeenCalledWith(expect.objectContaining({ respuestaPropuesta: 'Sí, le va.' }));
 });
 
+test('FORZAR_REVISION: aunque el agente mande revision false, va a la cola como nota privada', async () => {
+  setEnv({ FORZAR_REVISION: true, ML_RESPUESTA_PUBLICA: true });
+  const espia = mockChatwoot();
+  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí, le va.', revision: false }, context });
+  const { body } = cuerpoEnviado(espia);
+  expect(body.private).toBe(true);
+  expect(body.content).toBe(`${ENCABEZADO_REVISION}
+
+Sí, le va.`);
+  expect(registro).toHaveBeenCalledWith(expect.objectContaining({ questionId: '13662962403', respuestaPropuesta: 'Sí, le va.' }));
+  expect(r).toMatchObject({ registroId: 'fila-1', enviadoComo: 'nota_privada' });
+  expect(r.motivo).toBe('Todas las respuestas pasan por revisión: quedó como nota privada para el equipo.');
+});
+
 // --- El endpoint ---
 
 const post = (body: unknown, headers: Record<string, string> = { 'x-api-key': 'clave-tools' }, query = '') => {

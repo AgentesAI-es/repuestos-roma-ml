@@ -60,6 +60,8 @@ export default defineConfig({
       // Un mensaje público en el inbox de ML se publica como respuesta en Mercado
       // Libre y no se puede deshacer. Apagado, todo sale como nota privada.
       ML_RESPUESTA_PUBLICA: envField.boolean({ context: 'server', access: 'secret', default: false }),
+      // Todo lo que manda el agente va a la cola de revisión, aunque pida revision: false.
+      FORZAR_REVISION: envField.boolean({ context: 'server', access: 'secret', default: false }),
 
       // Protección básica del panel para acceso directo fuera de Chatwoot
       DASHBOARD_USER: envField.string({ context: 'server', access: 'secret', optional: true }),

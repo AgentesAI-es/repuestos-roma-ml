@@ -1,5 +1,5 @@
 import { z } from 'astro/zod';
-import { CHATWOOT_BOT_TOKEN, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
+import { CHATWOOT_BOT_TOKEN, FORZAR_REVISION, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje } from '../chatwoot';
 import { HttpError } from '../errors';
 import { extraerPublicacionId, parsearQuestionId, registrarEnvio, type ResultadoRegistro } from '../revision';
@@ -64,11 +64,14 @@ const enteroOpcional = (v: unknown) => {
  * publica como respuesta en Mercado Libre, y eso no se puede deshacer. El
  * resultado le dice al agente a dónde fue, para que no afirme que le contestó
  * al comprador cuando quedó en una nota.
+ *
+ * Con `FORZAR_REVISION` todo va a revisión, sin importar lo que mande el agente.
  */
 export const enviarRespuesta: Tool = {
   descripcion: 'Envía la respuesta del agente a la conversación de Chatwoot.',
   async ejecutar({ payload, context }) {
-    const { respuesta, revision } = PayloadSchema.parse(payload);
+    const { respuesta, revision: pedida } = PayloadSchema.parse(payload);
+    const revision = pedida || FORZAR_REVISION;
     const { cw_account_id, cw_conversation_id, bot_key } = ContextSchema.parse(context);
 
     const token = CHATWOOT_BOT_TOKEN || bot_key;
@@ -116,18 +119,19 @@ export const enviarRespuesta: Tool = {
       /** creada / actualizada (ya había una pendiente de esta pregunta) / ya_resuelta. */
       registro: registro?.resultado ?? null,
       enviadoComo: privado ? ('nota_privada' as const) : ('respuesta_publica' as const),
-      motivo: motivo(registro, revision, privado),
+      motivo: motivo(registro, pedida, revision, privado),
     };
   },
 };
 
 /** Lo que se le dice al agente sobre a dónde fue su respuesta. */
-function motivo(registro: ResultadoRegistro | null, revision: boolean, privado: boolean) {
+function motivo(registro: ResultadoRegistro | null, pedida: boolean, revision: boolean, privado: boolean) {
   if (registro?.resultado === 'ya_resuelta') {
     const quien = registro.revisadoPor ? ` por ${registro.revisadoPor}` : '';
     return `Quedó como nota privada, pero esta pregunta ya fue revisada (${registro.status}${quien}): tu respuesta no reemplaza esa decisión.`;
   }
-  if (revision) return 'Pediste revisión: quedó como nota privada para el equipo.';
+  if (pedida) return 'Pediste revisión: quedó como nota privada para el equipo.';
+  if (revision) return 'Todas las respuestas pasan por revisión: quedó como nota privada para el equipo.';
   if (privado) return 'Las respuestas públicas están desactivadas: quedó como nota privada.';
   return 'Enviada al comprador.';
 }
