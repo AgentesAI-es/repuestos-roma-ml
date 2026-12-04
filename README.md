@@ -99,6 +99,7 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `POSTGRES_USER` / `POSTGRES_DB` | Opcionales (`hmml` / `hmml`)                             |
 | `DATABASE_URL`        | La arma el compose con lo anterior. En `npm run dev`, cargarla a mano. Vacía = panel sin datos del agente |
 | `TOOL_API_KEY`        | Key que manda el framework del agente a `/api/tool-execution` (`x-api-key` o `?apiKey=`). Vacía = tools deshabilitadas (503) |
+| `MCP_API_KEY`         | Clave del MCP `/mcp` (`Authorization: Bearer <clave>`). Separada de `TOOL_API_KEY`. Vacía = MCP deshabilitado (503) |
 | `CHATWOOT_URL`        | URL de Chatwoot: desde donde se embebe el panel y a donde van las respuestas y notas |
 | `CHATWOOT_ADMIN_TOKEN` | Token de usuario de Chatwoot: "Responder" lo usa para encontrar la conversación y enviar |
 | `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita |
@@ -142,7 +143,7 @@ TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres npm test
 ## Docker / Dokploy
 
 1. En Dokploy crear un servicio **Docker Compose** apuntando a este repo (`docker-compose.yml`).
-2. En **Environment** cargar las variables de `.env.example`, al menos `ML_API_TOKEN`, `ML_CONNECTION_ID` (el **id numérico** de la cuenta default, ej. `8`), `POSTGRES_PASSWORD`, `TOOL_API_KEY`, `CHATWOOT_URL`, `CHATWOOT_BOT_TOKEN`, `CHATWOOT_ADMIN_TOKEN` (para "Responder"), `CHATWOOT_ACCOUNT_ID`, `DASHBOARD_USER` y `DASHBOARD_PASSWORD`.
+2. En **Environment** cargar las variables de `.env.example`, al menos `ML_API_TOKEN`, `ML_CONNECTION_ID` (el **id numérico** de la cuenta default, ej. `8`), `POSTGRES_PASSWORD`, `TOOL_API_KEY`, `MCP_API_KEY`, `CHATWOOT_URL`, `CHATWOOT_BOT_TOKEN`, `CHATWOOT_ADMIN_TOKEN` (para "Responder"), `CHATWOOT_ACCOUNT_ID`, `DASHBOARD_USER` y `DASHBOARD_PASSWORD`.
 3. En **Domains** asignar el dominio al servicio `web`, puerto `4321`, con HTTPS. **El dominio tiene que estar cubierto por `ALLOWED_DOMAINS`** (default `**.agentesai.es`). Si no, Astro ignora los headers de Traefik y los forms (aprobar / editar) dan 403 "Cross-site POST form submissions are forbidden".
 4. Deploy. Healthcheck: `GET /health`, que queda público aunque haya Basic Auth. Con base, también la prueba (503 si no responde): así las migraciones se aplican al arrancar.
 
@@ -216,6 +217,63 @@ En la bandeja, toda la card es el link al detalle: con un clic se abre en un mod
 
 El detalle de la pregunta es una conversación: las preguntas anteriores del comprador en esa publicación (API de ML con `item_id` + `buyer_id`), la actual y sus respuestas, en una card del alto de la pantalla donde solo scrollea el chat. Si la respuesta del agente está pendiente, abajo hay un cuadro de respuesta cargado con la propuesta. Aprobar o editar (`POST /api/revision`) registra la decisión con el nombre del agente de Chatwoot (o el usuario del Basic Auth si se entró directo). **Con `ML_RESPUESTA_PUBLICA=true` publica el texto final en Mercado Libre**: va como mensaje público en la conversación de Chatwoot, solo el texto (sin encabezado, lo lee el comprador) y en un único mensaje; quién lo revisó queda en la fila. Sin ella, no publica nada. Es un solo form que manda el texto del cuadro, y **el servidor decide el estado**: si no cambió, `aprobado`; si cambió, `editado`. Sin publicar, en los dos casos deja una nota privada en Chatwoot con el texto final. Las dos formas necesitan `CHATWOOT_BOT_TOKEN`. El orden importa: primero se toma la fila (UPDATE condicionado a `pendiente`, así dos personas a la vez no se pisan) y después va el mensaje; si Chatwoot falla, la fila vuelve a `pendiente`. Si la base falla, el panel sigue funcionando y muestra las preguntas sin datos del agente.
 
+## MCP de respuestas revisadas (`/mcp`)
+
+Servidor MCP remoto (Streamable HTTP, sin sesión) con las respuestas del agente que una persona **aprobó o editó**, junto con el texto de la pregunta y el título de la publicación (pedidos a ML con caché). Sirve para mejorar al agente que responde: las **editadas** (`editada: true`) muestran qué corrigió una persona. Las `pendiente` nunca se exponen.
+
+Queda fuera del login del panel: se autentica solo con `MCP_API_KEY`.
+
+- URL: `https://<tu-dominio>/mcp` (en local `http://localhost:4321/mcp`)
+- Header: `Authorization: Bearer <MCP_API_KEY>`
+- Respuestas: 401 clave inválida o ausente; 503 sin `MCP_API_KEY` configurada (nunca queda abierto). GET y DELETE responden 405.
+
+Config de ejemplo para un cliente MCP remoto:
+
+```json
+{
+  "mcpServers": {
+    "respuestas-revisadas": {
+      "type": "http",
+      "url": "https://<tu-dominio>/mcp",
+      "headers": { "Authorization": "Bearer <MCP_API_KEY>" }
+    }
+  }
+}
+```
+
+### Tools
+
+**`listar_respuestas_revisadas`** — de la más recientemente revisada a la más vieja.
+
+| Input | |
+|---|---|
+| `estado` | `aprobado`, `editado` o `todas` (default `todas` = aprobadas y editadas) |
+| `desde` / `hasta` | `YYYY-MM-DD` (hora de Argentina), sobre la fecha de revisión; `hasta` inclusive |
+| `connection_id` | Cuenta de ML (opcional) |
+| `limite` | 1-50 (default 20) |
+| `offset` | >= 0 (default 0), para paginar |
+
+Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin el límite. Cada item:
+
+```json
+{
+  "question_id": "13662962403",
+  "estado": "editado",
+  "pregunta": { "texto": "¿Sirve para un Gol Trend 2015?", "fecha": "2026-01-01T09:00:00Z" },
+  "publicacion": { "id": "MLA704095902", "titulo": "Filtro de aire ..." },
+  "respuesta_agente": "Lo que propuso el agente",
+  "respuesta_final": "Lo que se envió tras la revisión",
+  "editada": true,
+  "revisado_por": "Ana",
+  "revisado_en": "2026-01-02T10:00:00.000Z",
+  "meli_connection_id": 8
+}
+```
+
+Si ML falla para una fila, esa fila vuelve igual con `pregunta: null` y `publicacion: null`.
+
+**`obtener_respuesta_revisada`** — input `question_id` (dígitos). Devuelve el mismo item, o un error de tool (`No hay respuesta revisada para esa pregunta`) si no existe o sigue pendiente.
+
 ## Estructura
 
 ```
@@ -227,6 +285,7 @@ src/
   lib/server/chatwoot.ts   mensajes y notas en Chatwoot
   lib/server/tools/        tools del agente (enviar_respuesta)
   pages/api/tool-execution.ts  endpoint de las tools (TOOL_API_KEY)
+  pages/mcp.ts             MCP de respuestas revisadas (MCP_API_KEY) + lib/server/mcp/
   pages/api/revision.ts    aprobar / editar desde el detalle
   lib/types.ts             tipos de ambas APIs
   lib/auth.ts              sesión por Chatwoot + Basic Auth

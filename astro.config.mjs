@@ -47,6 +47,7 @@ export default defineConfig({
       // Tools del agente (POST /api/tool-execution): la key que manda el framework
       // en `x-api-key` (o `?apiKey=`). Vacía = endpoint deshabilitado (503).
       TOOL_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      MCP_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
 
       // Chatwoot: acceso embebido (sección custom del sidebar) y destino de las
       // respuestas del agente y de las notas de revisión.
