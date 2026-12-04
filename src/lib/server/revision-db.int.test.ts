@@ -111,6 +111,30 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     expect(resueltas.filas.every((f) => f.status !== 'pendiente')).toBe(true);
   });
 
+  test('listar: desde/hasta sobre revisado_en, offset y orden por revisión', async () => {
+    const conexion = 77;
+    const dias = ['2026-03-01', '2026-03-05', '2026-03-10'];
+    for (const [i, dia] of dias.entries()) {
+      const { id } = await registrarEnvio(envio(`70${i}`, { meliConnectionId: conexion }));
+      await repo.tomarPendiente(id, {
+        status: 'aprobado',
+        texto: 'ok',
+        revisadoPor: 'Ana',
+        revisadoEn: new Date(`${dia}T12:00:00Z`),
+      });
+    }
+    const ids = async (f: Parameters<typeof repo.listarRespuestas>[0]) =>
+      (await repo.listarRespuestas({ meliConnectionId: conexion, porRevision: true, ...f })).filas.map((x) => x.questionId);
+
+    expect(await ids({})).toEqual(['702', '701', '700']);
+    expect(await ids({ desde: new Date('2026-03-04T00:00:00Z') })).toEqual(['702', '701']);
+    expect(await ids({ hasta: new Date('2026-03-06T00:00:00Z') })).toEqual(['701', '700']);
+    expect(await ids({ desde: new Date('2026-03-04T00:00:00Z'), hasta: new Date('2026-03-06T00:00:00Z') })).toEqual(['701']);
+    expect(await ids({ limite: 1, offset: 1 })).toEqual(['701']);
+    const filtrado = await repo.listarRespuestas({ meliConnectionId: conexion, desde: new Date('2026-03-04T00:00:00Z'), limite: 1 });
+    expect(filtrado.total).toBe(2);
+  });
+
   test('filaPorId con un id que no es uuid: null, sin error de la base', async () => {
     expect(await repo.filaPorId('no-es-uuid')).toBeNull();
   });

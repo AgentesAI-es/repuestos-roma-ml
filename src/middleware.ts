@@ -11,8 +11,8 @@ import {
 } from './lib/auth';
 
 // `/api/tool-execution` lo llama el framework del agente, no una persona: se
-// autentica solo, con TOOL_API_KEY.
-const PUBLIC_PATHS = ['/health', '/auth/chatwoot', '/login', '/api/tool-execution'];
+// autentica solo, con TOOL_API_KEY. `/mcp` igual, con MCP_API_KEY.
+const PUBLIC_PATHS = ['/health', '/auth/chatwoot', '/login', '/api/tool-execution', '/mcp'];
 
 /**
  * Acceso al panel:

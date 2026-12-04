@@ -112,15 +112,32 @@ export interface FiltrosRespuestas {
   questionIds?: string[];
   meliConnectionId?: number;
   limite?: number;
+  /** Rango sobre `revisado_en` (inclusive). Las filas sin revisar quedan fuera. */
+  desde?: Date;
+  hasta?: Date;
+  offset?: number;
+  /** Orden por `revisado_en` (las más recientes primero) en vez de `creado_en`. */
+  porRevision?: boolean;
 }
 
 /** De la más nueva a la más vieja. `total` cuenta todas las que coinciden, sin el límite. */
-export async function listarRespuestas({ statuses, questionIds, meliConnectionId, limite = 50 }: FiltrosRespuestas) {
+export async function listarRespuestas({
+  statuses,
+  questionIds,
+  meliConnectionId,
+  limite = 50,
+  desde,
+  hasta,
+  offset = 0,
+  porRevision = false,
+}: FiltrosRespuestas) {
   const sql = await db();
   const condiciones = [
     statuses?.length ? sql`status::text IN ${sql(statuses)}` : null,
     questionIds?.length ? sql`question_id IN ${sql(questionIds)}` : null,
     meliConnectionId ? sql`meli_connection_id = ${meliConnectionId}` : null,
+    desde ? sql`revisado_en >= ${desde}` : null,
+    hasta ? sql`revisado_en <= ${hasta}` : null,
   ].filter((c) => c !== null);
   const where = condiciones.length
     ? sql`WHERE ${condiciones.reduce((acc, c) => sql`${acc} AND ${c}`)}`
@@ -130,7 +147,8 @@ export async function listarRespuestas({ statuses, questionIds, meliConnectionId
     sql<{ total: number }[]>`SELECT count(*)::int AS total FROM respuesta_agente ${where}`,
     sql<FilaRevision[]>`
       SELECT ${sql.unsafe(COLUMNAS)} FROM respuesta_agente ${where}
-      ORDER BY creado_en DESC LIMIT ${limite}`,
+      ORDER BY ${porRevision ? sql`revisado_en DESC, creado_en DESC` : sql`creado_en DESC`}
+      LIMIT ${limite} OFFSET ${offset}`,
   ]);
   return { total, filas };
 }

@@ -13,6 +13,7 @@ export const TEST_DATABASE_URL = (globalThis as { process?: { env: Record<string
 
 export let DATABASE_URL: string | undefined;
 export let TOOL_API_KEY: string | undefined;
+export let MCP_API_KEY: string | undefined;
 export let CHATWOOT_URL: string | undefined;
 export let CHATWOOT_BOT_TOKEN: string | undefined;
 export let CHATWOOT_ACCOUNT_ID: number | undefined;
@@ -28,6 +29,7 @@ export let ERP_API_KEY: string | undefined;
 interface Env {
   DATABASE_URL?: string;
   TOOL_API_KEY?: string;
+  MCP_API_KEY?: string;
   CHATWOOT_URL?: string;
   CHATWOOT_BOT_TOKEN?: string;
   CHATWOOT_ACCOUNT_ID?: number;
@@ -42,6 +44,7 @@ interface Env {
 export function setEnv(v: Env) {
   if ('DATABASE_URL' in v) DATABASE_URL = v.DATABASE_URL;
   if ('TOOL_API_KEY' in v) TOOL_API_KEY = v.TOOL_API_KEY;
+  if ('MCP_API_KEY' in v) MCP_API_KEY = v.MCP_API_KEY;
   if ('CHATWOOT_URL' in v) CHATWOOT_URL = v.CHATWOOT_URL;
   if ('CHATWOOT_BOT_TOKEN' in v) CHATWOOT_BOT_TOKEN = v.CHATWOOT_BOT_TOKEN;
   if ('CHATWOOT_ACCOUNT_ID' in v) CHATWOOT_ACCOUNT_ID = v.CHATWOOT_ACCOUNT_ID;
@@ -56,6 +59,7 @@ export function setEnv(v: Env) {
 export function resetEnv() {
   DATABASE_URL = TEST_DATABASE_URL;
   TOOL_API_KEY = 'clave-tools';
+  MCP_API_KEY = 'clave-mcp';
   CHATWOOT_URL = 'https://chat.example.com';
   CHATWOOT_BOT_TOKEN = undefined;
   CHATWOOT_ACCOUNT_ID = undefined;
