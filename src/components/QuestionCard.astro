@@ -36,7 +36,11 @@ const replyFormId = `responder-${q.id}`;
       <span class:list={['ml-status', { answered }]}>{ML_STATUS_LABEL[q.status] ?? q.status}</span>
       <span class="muted" title={formatDate(q.date_created)}>{timeAgo(q.date_created)}</span>
       {q.from?.nickname && <span class="muted">{q.from.nickname}</span>}
-      {itemId && <button type="button" class="erp-code" data-erp-item={itemId} hidden></button>}
+      {itemId && (
+        <span class="erp" hidden>
+          Código artículo: <button type="button" class="erp-code" data-erp-item={itemId}></button>
+        </span>
+      )}
     </div>
 
     <p class="text">{q.text}</p>
@@ -144,10 +148,11 @@ const replyFormId = `responder-${q.id}`;
             const codigo = codigos[b.dataset.erpItem!];
             if (!codigo) continue;
             b.dataset.codigo = codigo;
-            b.textContent = `ERP: ${codigo}`;
-            b.title = 'Copiar código del ERP';
-            b.setAttribute('aria-label', `Copiar código del ERP ${codigo}`);
-            b.hidden = false;
+            b.textContent = codigo;
+            b.title = 'Copiar código del artículo';
+            b.setAttribute('aria-label', `Copiar código del artículo ${codigo}`);
+            // Se muestra la etiqueta con el botón.
+            b.closest<HTMLElement>('.erp')!.hidden = false;
           }
         })
         .catch(() => {
@@ -165,7 +170,7 @@ const replyFormId = `responder-${q.id}`;
         return; // Sin permiso o sin clipboard: no pasa nada.
       }
       boton.textContent = 'Copiado';
-      setTimeout(() => (boton.textContent = `ERP: ${codigo}`), 1200);
+      setTimeout(() => (boton.textContent = codigo), 1200);
     });
   }
 
@@ -287,7 +292,7 @@ const replyFormId = `responder-${q.id}`;
     outline-offset: -1px;
   }
   .erp-code:hover { color: var(--link); }
-  .erp-code[hidden] { display: none; }
+  .erp[hidden] { display: none; }
   .ml-status { font-weight: 500; color: var(--revision); }
   .ml-status.answered { color: var(--si); }
   .text {
