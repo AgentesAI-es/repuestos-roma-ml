@@ -21,6 +21,8 @@ const answered = q.status === 'ANSWERED';
 const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
 // Sin responder en ML y sin el agente de por medio: una persona la responde desde acá.
 const canReply = agentStatus === 'sin_responder' && q.status === 'UNANSWERED' && !!connectionId;
+// Item de ML de la publicación: con él se pide el código del ERP (se completa después de pintar la lista).
+const itemId = q.item_id ?? pub?.item_id ?? null;
 const replyFormId = `responder-${q.id}`;
 ---
 
@@ -34,6 +36,7 @@ const replyFormId = `responder-${q.id}`;
       <span class:list={['ml-status', { answered }]}>{ML_STATUS_LABEL[q.status] ?? q.status}</span>
       <span class="muted" title={formatDate(q.date_created)}>{timeAgo(q.date_created)}</span>
       {q.from?.nickname && <span class="muted">{q.from.nickname}</span>}
+      {itemId && <button type="button" class="erp-code" data-erp-item={itemId} hidden></button>}
     </div>
 
     <p class="text">{q.text}</p>
@@ -127,6 +130,45 @@ const replyFormId = `responder-${q.id}`;
 </article>
 
 <script>
+  // Código del ERP en cada card: UN pedido para todas las de la página, después de pintar la lista
+  // (el ERP no la frena). Sin código o con error, el botón queda oculto. Clic: copia el código.
+  // Script de Astro (módulo): se empaqueta una sola vez aunque haya muchas cards.
+  {
+    const botones = [...document.querySelectorAll<HTMLButtonElement>('button[data-erp-item]')];
+    const items = [...new Set(botones.map((b) => b.dataset.erpItem!))].slice(0, 60);
+    if (items.length) {
+      fetch(`/api/articulos?items=${items.map(encodeURIComponent).join(',')}`)
+        .then((r) => (r.ok ? (r.json() as Promise<Record<string, string | null>>) : {}))
+        .then((codigos: Record<string, string | null>) => {
+          for (const b of botones) {
+            const codigo = codigos[b.dataset.erpItem!];
+            if (!codigo) continue;
+            b.dataset.codigo = codigo;
+            b.textContent = `ERP: ${codigo}`;
+            b.title = 'Copiar código del ERP';
+            b.setAttribute('aria-label', `Copiar código del ERP ${codigo}`);
+            b.hidden = false;
+          }
+        })
+        .catch(() => {
+          // Sin código: las cards quedan como estaban.
+        });
+    }
+
+    document.addEventListener('click', async (event) => {
+      const boton = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button.erp-code') : null;
+      const codigo = boton?.dataset.codigo;
+      if (!boton || !codigo) return;
+      try {
+        await navigator.clipboard.writeText(codigo);
+      } catch {
+        return; // Sin permiso o sin clipboard: no pasa nada.
+      }
+      boton.textContent = 'Copiado';
+      setTimeout(() => (boton.textContent = `ERP: ${codigo}`), 1200);
+    });
+  }
+
   // "Responder" abre (o cierra) el form de esa card y enfoca el texto.
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -232,6 +274,20 @@ const replyFormId = `responder-${q.id}`;
   .body { min-width: 0; }
   .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; align-items: center; color: var(--text-muted); }
   .meta .muted { color: var(--text-faint); }
+  .erp-code {
+    font: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--text-muted);
+    background: transparent;
+    outline: 1px solid rgb(var(--border-container));
+    outline-offset: -1px;
+  }
+  .erp-code:hover { color: var(--link); }
+  .erp-code[hidden] { display: none; }
   .ml-status { font-weight: 500; color: var(--revision); }
   .ml-status.answered { color: var(--si); }
   .text {

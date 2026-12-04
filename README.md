@@ -199,6 +199,8 @@ La tabla solo tiene lo que el agente mandó **pidiendo revisión**. El panel mue
 
 La bandeja abre con el filtro **Desde** en los últimos 15 días (hora AR). "Quitar fechas" lo saca (`?from=`).
 
+Cada card muestra el código del artículo del ERP (chip `ERP: COD123`, clic para copiarlo). Se carga después de pintar la lista, con un solo pedido a `GET /api/articulos?items=MLA1,MLA2` (hasta 60 ids; responde `{ "MLA1": "COD123", "MLA2": null }`, `null` si no está vinculado o el ERP falla). El ERP nunca frena la lista; lo definitivo se cachea en memoria (10 min fresco, 1 h máximo).
+
 ### Responder a mano (`POST /api/responder`)
 
 En **Sin responder**, cada card tiene **Responder**: una persona escribe la respuesta y sale por la conversación de Chatwoot de esa pregunta.
