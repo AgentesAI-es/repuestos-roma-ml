@@ -25,8 +25,9 @@ export const POST: APIRoute = async ({ request, redirect, cookies }) => {
   };
 
   // Si falla, `respuesta_q` le dice a la lista qué form reabrir para devolverle el borrador (que vive en el navegador).
-  const fallo = (mensaje: string) =>
-    volver({ respuesta_error: mensaje, ...(/^\d+$/.test(questionId) ? { respuesta_q: questionId } : {}) });
+  // Sin `reabrir` (la pregunta no está en Chats Manager), no: desde el panel no se va a poder responder.
+  const fallo = (mensaje: string, reabrir = true) =>
+    volver({ respuesta_error: mensaje, ...(reabrir && /^\d+$/.test(questionId) ? { respuesta_q: questionId } : {}) });
 
   if (!questionId || !Number.isInteger(connectionId) || connectionId <= 0) {
     return fallo('Pedido inválido.');
@@ -39,6 +40,6 @@ export const POST: APIRoute = async ({ request, redirect, cookies }) => {
   } catch (err) {
     console.error('[responder]', err);
     const mensaje = err instanceof HttpError ? err.message : 'No se pudo enviar la respuesta.';
-    return fallo(mensaje);
+    return fallo(mensaje, !(err instanceof HttpError && err.code === 'SIN_CONVERSACION'));
   }
 };

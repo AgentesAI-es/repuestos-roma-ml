@@ -152,7 +152,11 @@ test('no busca conversaciones si la pregunta ya no está sin responder en ML', a
 test('sin publicación en la pregunta no busca y no envía', async () => {
   pregunta.item_id = null;
   chatwoot();
-  await expect(responderPregunta(pedido)).rejects.toMatchObject({ status: 404, code: 'SIN_CONVERSACION' });
+  await expect(responderPregunta(pedido)).rejects.toMatchObject({
+    status: 404,
+    code: 'SIN_CONVERSACION',
+    message: 'Esta pregunta no está en Chats Manager (puede ser anterior a la integración): respondela desde Mercado Libre.',
+  });
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
