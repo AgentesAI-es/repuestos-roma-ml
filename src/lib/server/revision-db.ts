@@ -147,7 +147,7 @@ export async function listarRespuestas({
     sql<{ total: number }[]>`SELECT count(*)::int AS total FROM respuesta_agente ${where}`,
     sql<FilaRevision[]>`
       SELECT ${sql.unsafe(COLUMNAS)} FROM respuesta_agente ${where}
-      ORDER BY ${porRevision ? sql`revisado_en DESC, creado_en DESC` : sql`creado_en DESC`}
+      ORDER BY ${porRevision ? sql`revisado_en DESC, creado_en DESC` : sql`creado_en DESC`}, id DESC
       LIMIT ${limite} OFFSET ${offset}`,
   ]);
   return { total, filas };
