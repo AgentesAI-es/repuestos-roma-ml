@@ -13,11 +13,12 @@ Branch: `feat/mcp-respuestas-revisadas`.
 
 ## Tasks
 
-- **T1** — S1-S5 — worker — `/mcp` endpoint, auth, tools, DB filters, tests, compose, README — commit: pending
-- **T2** — S3 — parent — independent verify (Risk: item 2 auth/data exposure, item 5 new dependency) + native review — commit: n/a
+- **T1** — S1-S5 — worker — `/mcp` endpoint, auth, tools, DB filters, tests, compose, README — commit: 0ea98af ✅
+- **T2** — S3 — parent — independent verify (Risk: item 2 auth/data exposure, item 5 new dependency) + native review — done; review fix commit: 3ca256d ✅
 
 ## Log
 
 - **L1** — User request: "No, lo que necesito es un endpoint , o mejor un mcp para obtener estas respuestas . Con esto me permitiria mejorar al agente que responde." (after asking "Tengo entendido que yo guardo las respuestas aprobadas o editadas en mi base de datos no ?")
 - **L2** — Decisions via questionnaire: location /mcp HTTP in this app; auth new `MCP_API_KEY` bearer; content with ML question text and publication title; scope approved + edited only.
 - **L3** — Evidence: `respuesta_agente` has no question text (`src/lib/server/db.ts`); `listarRespuestas` (`src/lib/server/revision-db.ts:118`) filters by statuses/questionIds/connection/limit, no dates/offset; middleware public paths at `src/middleware.ts:15`; `@modelcontextprotocol/sdk` latest 1.32.2, not yet a dependency.
+- **L4** — Evidence: vitest 82 passed / 9 skipped (DB int tests need TEST_DATABASE_URL); astro check 0 errors; build OK; smoke on built server: no/wrong key 401, GET 405, initialize + tools/list OK (2 tools). Independent verify: S1-S5 pass, no blockers (8 npm audit findings pre-exist, none introduced by the SDK). Native review review-70cafec3da4a34b1 approved; advisory R3-001 (no total order for offset pagination) fixed in 3ca256d with `id DESC` tiebreak. Slice: 537 authored lines in 2 commits (over ~400 advisory).
