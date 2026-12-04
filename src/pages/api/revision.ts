@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { HttpError } from '../../lib/server/errors';
 import { resolverRevision } from '../../lib/server/revision';
 import { invalidarResumen } from '../../lib/server/resumen';
-import { SESSION_COOKIE, readSession } from '../../lib/auth';
+import { SESSION_COOKIE, rutaLocal, usuarioDelPedido } from '../../lib/server/pedido';
 
 /**
  * Aprobar o editar una respuesta del agente desde el detalle de la
@@ -39,8 +39,8 @@ export const POST: APIRoute = async ({ request, redirect, cookies }) => {
   if (!id) return volver({ revision_error: 'Pedido inválido.' });
 
   try {
-    const sesion = await readSession(cookies.get(SESSION_COOKIE)?.value);
-    const fila = await resolverRevision(id, sesion?.name || usuarioDelPanel(request), respuesta || undefined);
+    const usuario = await usuarioDelPedido(request, cookies.get(SESSION_COOKIE)?.value);
+    const fila = await resolverRevision(id, usuario, respuesta || undefined);
     // Una pendiente menos: que la card de la cuenta no muestre el número viejo.
     if (fila.meliConnectionId) invalidarResumen(fila.meliConnectionId);
     return volver({ revision: fila.status });
@@ -50,21 +50,3 @@ export const POST: APIRoute = async ({ request, redirect, cookies }) => {
     return volver({ revision_error: mensaje });
   }
 };
-
-/** Solo rutas de este sitio (`/…`, no `//otro.com`): nada de redirecciones afuera. */
-function rutaLocal(valor: string): string | null {
-  return /^\/(?![/\\])/.test(valor) ? valor : null;
-}
-
-/** Sin sesión de Chatwoot: el usuario del Basic Auth del panel; si el panel no tiene login, "panel". */
-function usuarioDelPanel(request: Request): string {
-  const [scheme, encoded] = (request.headers.get('authorization') ?? '').split(' ');
-  if (scheme !== 'Basic' || !encoded) return 'panel';
-  try {
-    const decoded = new TextDecoder().decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)));
-    const sep = decoded.indexOf(':');
-    return sep > 0 ? decoded.slice(0, sep) : 'panel';
-  } catch {
-    return 'panel';
-  }
-}

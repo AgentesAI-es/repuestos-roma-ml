@@ -19,6 +19,9 @@ const pub = q.publication;
 const detailHref = `/preguntas/${q.id}${connectionId ? `?connection=${connectionId}` : ''}`;
 const answered = q.status === 'ANSWERED';
 const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
+// Sin responder en ML y sin el agente de por medio: una persona la responde desde acá.
+const canReply = agentStatus === 'sin_responder' && q.status === 'UNANSWERED' && !!connectionId;
+const replyFormId = `responder-${q.id}`;
 ---
 
 <article class="q">
@@ -57,6 +60,33 @@ const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
         <span class="reply-label">Respuesta del agente ({REVISION_LABEL[agent.status]})</span>{agent.respuestaEnviada ?? agent.respuestaPropuesta}
       </p>
     ) : null}
+
+    {
+      canReply && (
+        <form method="post" action="/api/responder" class="reply-form" id={replyFormId} hidden data-publica={ML_RESPUESTA_PUBLICA ? '1' : undefined}>
+          <input type="hidden" name="question_id" value={q.id} />
+          <input type="hidden" name="connection" value={connectionId} />
+          <input type="hidden" name="volver" value={returnTo} />
+          <label class="sr-only" for={`${replyFormId}-texto`}>Respuesta</label>
+          <textarea
+            id={`${replyFormId}-texto`}
+            name="respuesta"
+            class="textarea textarea-bordered textarea-sm"
+            rows="3"
+            maxlength="2000"
+            required
+            placeholder="Escribí la respuesta para el comprador…"
+          ></textarea>
+          <div class="reply-form-actions">
+            <span class="muted hint">
+              {ML_RESPUESTA_PUBLICA ? 'Se publica en Mercado Libre y no se puede deshacer.' : 'Queda como nota privada en Chats Manager (ML_RESPUESTA_PUBLICA desactivado).'}
+            </span>
+            <button type="button" class="btn btn-sm btn-ghost" data-cancelar-respuesta>Cancelar</button>
+            <button type="submit" class="btn btn-sm btn-primary" data-loading="Enviando…">Enviar</button>
+          </div>
+        </form>
+      )
+    }
   </div>
 
   <div class="side">
@@ -75,6 +105,13 @@ const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
           </form>
         )
       }
+      {
+        canReply && (
+          <button type="button" class="btn btn-sm btn-primary" data-responder aria-controls={replyFormId} aria-expanded="false">
+            ↩ Responder
+          </button>
+        )
+      }
       {/* La bandeja abre el detalle en un modal; Ctrl+clic, en otra pestaña. */}
       <a
         href={detailHref}
@@ -88,6 +125,75 @@ const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
     </div>
   </div>
 </article>
+
+<script>
+  // "Responder" abre (o cierra) el form de esa card y enfoca el texto.
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const toggle = target?.closest<HTMLButtonElement>('[data-responder]');
+    const cancelar = target?.closest<HTMLButtonElement>('[data-cancelar-respuesta]');
+    const form = toggle
+      ? document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+      : cancelar?.closest<HTMLFormElement>('form.reply-form');
+    if (!(form instanceof HTMLFormElement)) return;
+    const abrir = toggle ? form.hidden : false;
+    form.hidden = !abrir;
+    document.querySelector(`[aria-controls="${form.id}"]`)?.setAttribute('aria-expanded', String(abrir));
+    if (abrir) form.querySelector('textarea')?.focus();
+  });
+
+  // Publicar en ML no se deshace: se confirma. En captura, antes del "Enviando…" del Layout.
+  document.addEventListener(
+    'submit',
+    (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || !form.matches('form.reply-form[data-publica]')) return;
+      if (!confirm('La respuesta se publica en Mercado Libre y no se puede deshacer. ¿Enviar?')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+
+  // El borrador no se pierde si el envío falla: se guarda en el navegador (nunca en la URL ni en el servidor)
+  // al enviar. En burbuja, después del confirm de captura: si se canceló, `defaultPrevented` lo avisa.
+  const claveBorrador = (id: string) => `responder:${id}`;
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (event.defaultPrevented || !(form instanceof HTMLFormElement) || !form.matches('form.reply-form')) return;
+    const id = form.querySelector<HTMLInputElement>('input[name="question_id"]')?.value;
+    const texto = form.querySelector('textarea')?.value;
+    if (!id || texto == null) return;
+    try {
+      sessionStorage.setItem(claveBorrador(id), texto);
+    } catch {
+      // sessionStorage no disponible: se envía igual, sin borrador.
+    }
+  });
+
+  // Al volver de /api/responder: con error, se reabre el form de esa pregunta con el borrador;
+  // con éxito, se descartan los borradores guardados.
+  try {
+    const params = new URLSearchParams(location.search);
+    if (params.has('respuesta_error') && /^\d+$/.test(params.get('respuesta_q') ?? '')) {
+      const id = params.get('respuesta_q')!;
+      const form = document.getElementById(`responder-${id}`);
+      if (form instanceof HTMLFormElement) {
+        form.hidden = false;
+        document.querySelector(`[aria-controls="${form.id}"]`)?.setAttribute('aria-expanded', 'true');
+        const textarea = form.querySelector('textarea');
+        const borrador = sessionStorage.getItem(claveBorrador(id));
+        if (textarea && borrador != null) textarea.value = borrador;
+        textarea?.focus();
+      }
+    } else if (params.has('respuesta')) {
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith('responder:')) sessionStorage.removeItem(k);
+    }
+  } catch {
+    // sessionStorage no disponible: nada que restaurar.
+  }
+</script>
 
 <style>
   /* Fila de la lista de conversaciones de Chatwoot: sin card propia, separada
@@ -167,6 +273,11 @@ const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
   .side :global(.badge) { justify-content: center; }
   .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .approve { margin: 0; }
+  .reply-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .reply-form[hidden] { display: none; }
+  .reply-form textarea { width: 100%; font-size: 13px; line-height: 1.45; }
+  .reply-form-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+  .reply-form-actions .hint { margin-right: auto; font-size: 12px; color: var(--text-faint); }
   .approve .btn { width: 100%; }
 
   @media (max-width: 640px) {

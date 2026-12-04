@@ -15,6 +15,8 @@ export let DATABASE_URL: string | undefined;
 export let TOOL_API_KEY: string | undefined;
 export let CHATWOOT_URL: string | undefined;
 export let CHATWOOT_BOT_TOKEN: string | undefined;
+export let CHATWOOT_ACCOUNT_ID: number | undefined;
+export let CHATWOOT_ADMIN_TOKEN: string | undefined;
 export let CHATWOOT_TIMEOUT_MS: number;
 export let ML_RESPUESTA_PUBLICA: boolean;
 export let FORZAR_REVISION: boolean;
@@ -28,6 +30,8 @@ interface Env {
   TOOL_API_KEY?: string;
   CHATWOOT_URL?: string;
   CHATWOOT_BOT_TOKEN?: string;
+  CHATWOOT_ACCOUNT_ID?: number;
+  CHATWOOT_ADMIN_TOKEN?: string;
   CHATWOOT_TIMEOUT_MS?: number;
   ML_RESPUESTA_PUBLICA?: boolean;
   ERP_API_URL?: string;
@@ -40,6 +44,8 @@ export function setEnv(v: Env) {
   if ('TOOL_API_KEY' in v) TOOL_API_KEY = v.TOOL_API_KEY;
   if ('CHATWOOT_URL' in v) CHATWOOT_URL = v.CHATWOOT_URL;
   if ('CHATWOOT_BOT_TOKEN' in v) CHATWOOT_BOT_TOKEN = v.CHATWOOT_BOT_TOKEN;
+  if ('CHATWOOT_ACCOUNT_ID' in v) CHATWOOT_ACCOUNT_ID = v.CHATWOOT_ACCOUNT_ID;
+  if ('CHATWOOT_ADMIN_TOKEN' in v) CHATWOOT_ADMIN_TOKEN = v.CHATWOOT_ADMIN_TOKEN;
   if ('CHATWOOT_TIMEOUT_MS' in v) CHATWOOT_TIMEOUT_MS = v.CHATWOOT_TIMEOUT_MS!;
   if ('ML_RESPUESTA_PUBLICA' in v) ML_RESPUESTA_PUBLICA = v.ML_RESPUESTA_PUBLICA!;
   if ('ERP_API_URL' in v) ERP_API_URL = v.ERP_API_URL;
@@ -52,6 +58,8 @@ export function resetEnv() {
   TOOL_API_KEY = 'clave-tools';
   CHATWOOT_URL = 'https://chat.example.com';
   CHATWOOT_BOT_TOKEN = undefined;
+  CHATWOOT_ACCOUNT_ID = undefined;
+  CHATWOOT_ADMIN_TOKEN = undefined;
   CHATWOOT_TIMEOUT_MS = 8000;
   ML_RESPUESTA_PUBLICA = false;
   FORZAR_REVISION = false;

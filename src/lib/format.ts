@@ -45,6 +45,13 @@ export const ML_STATUS_LABEL: Record<string, string> = {
   DISABLED: 'Deshabilitada',
 };
 
+const arDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+
+/** El día ("YYYY-MM-DD", hora AR) de hace `days` días: el valor de un input date. */
+export function daysAgoDay(days: number, now = Date.now()): string {
+  return arDayFmt.format(now - days * 86_400_000);
+}
+
 /** Convierte "2026-09-01" (input date) a ISO inclusive al inicio/fin del día en hora AR. */
 export function dayToIso(day: string | null, end = false): string | undefined {
   if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
