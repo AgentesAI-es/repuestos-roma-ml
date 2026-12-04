@@ -63,7 +63,8 @@ export async function responderPregunta({ questionId, connectionId, texto, respo
   if (!hallada) {
     throw new HttpError(
       404,
-      'No se encontró la conversación de esta pregunta en Chats Manager: no se envió nada.',
+      // Lo normal es una pregunta anterior a la integración: no hay nada que reintentar desde acá.
+      'Esta pregunta no está en Chats Manager (puede ser anterior a la integración): respondela desde Mercado Libre.',
       'SIN_CONVERSACION',
     );
   }
