@@ -61,3 +61,18 @@ export function dayToIso(day: string | null, end = false): string | undefined {
   if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
   return new Date(`${day}T${end ? '23:59:59.999' : '00:00:00.000'}-03:00`).toISOString();
 }
+
+/** Días por defecto del filtro Desde cuando la URL no trae `from`. */
+export const DEFAULT_DAYS = 15;
+
+/**
+ * El rango Desde/Hasta (días `YYYY-MM-DD`) de una URL. Sin `from`, los últimos
+ * 15 días; `from=` vacío ("Quitar fechas") es sin filtro. Lo comparten la
+ * bandeja y las cards de cuentas, así los números coinciden con la lista.
+ */
+export function rangoDeParametros(params: URLSearchParams, now = Date.now()): { from: string; to: string } {
+  return {
+    from: params.has('from') ? (params.get('from') ?? '') : daysAgoDay(DEFAULT_DAYS, now),
+    to: params.get('to') ?? '',
+  };
+}

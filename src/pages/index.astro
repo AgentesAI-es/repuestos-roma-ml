@@ -16,7 +16,7 @@ import {
   tabDeParametro,
   type Tab,
 } from '../lib/agent-responses';
-import { dayToIso, daysAgoDay } from '../lib/format';
+import { dayToIso, rangoDeParametros } from '../lib/format';
 import type { AgentResponse, Connection, QuestionListItem } from '../lib/types';
 
 const PAGE_SIZE = 50;
@@ -52,9 +52,7 @@ const tabElegida = tabDeParametro(params.get('tab') ?? params.get('agent'));
 
 const sort = params.get('sort') === 'asc' ? 'asc' : 'desc';
 // Sin `from` en la URL, los últimos 15 días. `from=` vacío ("Quitar fechas") es sin filtro.
-const DEFAULT_DAYS = 15;
-const from = params.has('from') ? (params.get('from') ?? '') : daysAgoDay(DEFAULT_DAYS);
-const to = params.get('to') ?? '';
+const { from, to } = rangoDeParametros(params);
 const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
 // "Actualizar": lo de ML se pide de nuevo aunque esté en el caché.
 const forzar = params.get('actualizar') === '1';
@@ -78,8 +76,8 @@ try {
   connectionId = resolveConnectionId(connections, Number(params.get('connection')));
 
   if (connectionId) {
-    // Sin las que ya se respondieron en ML ni los filtros de fecha: lo que de verdad falta revisar.
-    pendingCount = await countPending(connectionId, { forzar }).catch(() => null);
+    // Sin las que ya se respondieron en ML, y solo las del rango Desde/Hasta (como las cards de cuentas).
+    pendingCount = await countPending(connectionId, { forzar, desde: dayToIso(from), hasta: dayToIso(to, true) }).catch(() => null);
 
     const tableStatuses = TAB_STATUSES[tab];
     if (tableStatuses && agentSource() === 'db') {

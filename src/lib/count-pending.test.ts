@@ -51,3 +51,39 @@ describe('countPending', () => {
     expect(ml.llamadas).toEqual([['1', 7, { forzar: true }]]);
   });
 });
+
+describe('countPending con rango', () => {
+  const fechas: Record<string, string> = {
+    '1': '2026-11-10T12:00:00.000-03:00',
+    '2': '2026-11-20T12:00:00.000-03:00',
+    '3': '2026-11-25T12:00:00.000-03:00',
+    '4': '2026-11-22T12:00:00.000-03:00',
+  };
+
+  beforeEach(async () => {
+    const { getQuestionCacheada } = await import('./server/ml-cache');
+    vi.mocked(getQuestionCacheada).mockImplementation((async (id: string) => {
+      const estado = ml.estados[id];
+      if (estado instanceof Error) throw estado;
+      return { question: { id: Number(id), status: estado, date_created: fechas[id] }, publication: null };
+    }) as never);
+    filas.value = ['1', '2', '3', '4'].map((q) => ({ id: Number(q), questionId: q }));
+    ml.estados = { '1': 'UNANSWERED', '2': 'UNANSWERED', '3': 'UNANSWERED', '4': 'ANSWERED' };
+  });
+
+  it('cuenta solo las pendientes cuya fecha cae en el rango (y no respondidas en ML)', async () => {
+    expect(await countPending(7, { desde: '2026-11-15T03:00:00.000Z', hasta: '2026-11-30T02:59:59.999Z' })).toBe(2);
+    expect(await countPending(7, { desde: '2026-11-21T03:00:00.000Z' })).toBe(1);
+    expect(await countPending(7, { hasta: '2026-11-15T03:00:00.000Z' })).toBe(1);
+  });
+
+  it('sin rango cuenta todas (comportamiento anterior)', async () => {
+    expect(await countPending(7)).toBe(3);
+    expect(await countPending(7, { forzar: true })).toBe(3);
+  });
+
+  it('con rango, una cuyo detalle falló queda afuera (no se sabe su fecha)', async () => {
+    ml.estados = { ...ml.estados, '2': new Error('ML caído') };
+    expect(await countPending(7, { desde: '2026-11-15T03:00:00.000Z' })).toBe(1);
+  });
+});

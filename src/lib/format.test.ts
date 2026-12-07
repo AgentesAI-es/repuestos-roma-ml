@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysAgoDay, timeAgo } from './format';
+import { daysAgoDay, rangoDeParametros, timeAgo } from './format';
 
 describe('daysAgoDay', () => {
   it('returns the Argentine calendar day N days before now', () => {
@@ -42,5 +42,22 @@ describe('timeAgo', () => {
   it('returns empty for a missing or invalid date', () => {
     expect(timeAgo(null, now)).toBe('');
     expect(timeAgo('no es fecha', now)).toBe('');
+  });
+});
+
+describe('rangoDeParametros', () => {
+  const ahora = Date.parse('2026-12-03T15:00:00Z');
+  const rango = (qs: string) => rangoDeParametros(new URLSearchParams(qs), ahora);
+
+  it('sin from: los últimos 15 días', () => {
+    expect(rango('')).toEqual({ from: '2026-11-18', to: '' });
+  });
+
+  it('from vacío ("Quitar fechas") es sin filtro', () => {
+    expect(rango('from=&to=')).toEqual({ from: '', to: '' });
+  });
+
+  it('respeta from y to de la URL', () => {
+    expect(rango('from=2026-11-01&to=2026-11-10')).toEqual({ from: '2026-11-01', to: '2026-11-10' });
   });
 });

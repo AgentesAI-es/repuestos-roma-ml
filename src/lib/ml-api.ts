@@ -53,9 +53,22 @@ export async function getConnections() {
   return value;
 }
 
-/** Cuántas preguntas tiene una cuenta en ese estado: el `total` de ML, pidiendo una sola. */
-export async function countQuestions(connection_id: number, status: 'UNANSWERED' | 'ANSWERED') {
-  const { total } = await request<QuestionsList>('/questions', { connection_id, status, limit: 1 });
+/**
+ * Cuántas preguntas tiene una cuenta en ese estado: el `total` de ML, pidiendo
+ * una sola. Con `from_date`/`to_date` (ISO) cuenta solo las de ese rango.
+ */
+export async function countQuestions(
+  connection_id: number,
+  status: 'UNANSWERED' | 'ANSWERED',
+  rango: { from_date?: string; to_date?: string } = {},
+) {
+  const { total } = await request<QuestionsList>('/questions', {
+    connection_id,
+    status,
+    limit: 1,
+    from_date: rango.from_date,
+    to_date: rango.to_date,
+  });
   return total;
 }
 

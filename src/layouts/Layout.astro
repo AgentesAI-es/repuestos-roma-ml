@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import { getConnections } from '../lib/ml-api';
+import { dayToIso, rangoDeParametros } from '../lib/format';
 import { ultimoResumen } from '../lib/server/resumen';
 import type { Connection } from '../lib/types';
 
@@ -30,6 +31,14 @@ try {
   console.error('[layout] cuentas', err);
 }
 const actual = resolveConnectionId(cuentas, connectionId);
+
+// Los totales siguen el rango Desde/Hasta de la URL, con el mismo default (15 días)
+// y "Quitar fechas" que la bandeja: así la página de detalle, que no lleva
+// filtros, muestra los mismos números que la lista a la que se vuelve.
+const rangoUrl = rangoDeParametros(Astro.url.searchParams);
+const rango = { desde: dayToIso(rangoUrl.from), hasta: dayToIso(rangoUrl.to, true) };
+// Query para /api/resumen: `from=` vacío se manda tal cual (sin filtro).
+const resumenQuery = new URLSearchParams({ from: rangoUrl.from, to: rangoUrl.to }).toString();
 
 // Las métricas que ya se conocen salen en el HTML: el esqueleto solo se ve la
 // primera vez (o después de reiniciar el server). El navegador las refresca igual.
@@ -61,12 +70,12 @@ function iniciales(nombre: string) {
     <p id="nav-status" class="sr-only" aria-live="polite"></p>
     {
       accounts && !bare && cuentas.length > 0 && (
-        <nav class="accounts" aria-label="Cuentas de Mercado Libre">
+        <nav class="accounts" data-resumen-query={resumenQuery} aria-label="Cuentas de Mercado Libre">
           <div class="container accounts-inner">
             {cuentas.map((c) => {
               const nombre = connectionName(c);
               const secundario = c.nickname && c.nickname !== nombre ? c.nickname : null;
-              const resumen = ultimoResumen(c.id);
+              const resumen = ultimoResumen(c.id, rango);
               return (
                 <a
                   href={`/?connection=${c.id}`}
@@ -222,6 +231,7 @@ function iniciales(nombre: string) {
       type Resumen = Record<'sinResponder' | 'pendientes' | 'respondidas', number | null>;
 
       const REFRESCO_MS = 60_000;
+      const rangoQuery = document.querySelector<HTMLElement>('.accounts')?.dataset.resumenQuery ?? '';
       const tabs = [...document.querySelectorAll<HTMLElement>('.accounts [data-connection]')];
       const numero = new Intl.NumberFormat('es-AR');
 
@@ -237,7 +247,7 @@ function iniciales(nombre: string) {
       async function cargar(tab: HTMLElement) {
         let resumen: Resumen | null = null;
         try {
-          const res = await fetch(`/api/resumen?connection=${tab.dataset.connection}`);
+          const res = await fetch(`/api/resumen?connection=${tab.dataset.connection}&${rangoQuery}`);
           if (res.ok) resumen = (await res.json()) as Resumen;
         } catch {}
         if (resumen) pintar(tab, resumen);

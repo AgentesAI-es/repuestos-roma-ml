@@ -132,18 +132,29 @@ export async function getAgentResponses(questionIds: number[]): Promise<AgentRes
 /**
  * Cuántas respuestas pendientes de revisión tiene una cuenta de ML, sin las que
  * ML ya marca respondidas (alguien contestó directo en ML: no hay nada que
- * revisar). Es lo que muestra "Para revisar", sin importar los filtros de fecha.
+ * revisar). Es lo que muestra "Para revisar". Con `desde`/`hasta` (ISO) cuenta
+ * solo las preguntas cuya fecha cae en ese rango (como la lista); si no se
+ * conoce la fecha de una (ML falló) no se la puede ubicar y queda afuera.
+ * Sin rango, cuenta todas.
  * Mira el detalle de cada una en el caché de ML (el mismo que usa la pestaña);
  * si ML falla para una, se cuenta igual. `null` si no hay base (la UI muestra
  * "—", no un cero falso). Tira si la base falla.
  */
-export async function countPending(connectionId: number, opciones?: { forzar?: boolean }): Promise<number | null> {
+export async function countPending(
+  connectionId: number,
+  opciones?: { forzar?: boolean; desde?: string; hasta?: string },
+): Promise<number | null> {
   if (agentSource() === 'none') return null;
   const filas = await listByStatus(connectionId, ['pendiente']);
   const estados = await Promise.allSettled(
     filas.map((f) => getQuestionCacheada(f.questionId!, connectionId, opciones)),
   );
-  return estados.filter((e) => e.status === 'rejected' || e.value.question.status !== 'ANSWERED').length;
+  const { desde, hasta } = opciones ?? {};
+  if (!desde && !hasta) return estados.filter((e) => e.status === 'rejected' || e.value.question.status !== 'ANSWERED').length;
+  return ordenarParaRevisar(
+    estados.flatMap((e) => (e.status === 'fulfilled' ? [e.value.question] : [])),
+    { sort: 'desc', desde, hasta, sinRespondidas: true },
+  ).length;
 }
 
 /**
