@@ -65,7 +65,10 @@ export function enPestana(tab: Tab, map: AgentResponseMap, question: Pick<Questi
   if (tab === 'todas') return true;
   if (tab === 'aprobadas') return ['aprobado', 'editado'].includes(map.get(question.id)?.status ?? '');
   const estado = agentStatusOf(map, question);
-  return tab === 'respondida' ? estado === 'respondida' : estado !== 'respondida';
+  if (tab === 'respondida') return estado === 'respondida';
+  // Sin responder es lo que ML tiene sin responder, aunque se haya aprobado en el panel en modo
+  // privado (no se publicó): así la lista coincide con el número de la cuenta, que sale de ML.
+  return question.status === 'UNANSWERED' || estado !== 'respondida';
 }
 
 /** Milisegundos de una fecha ISO; NaN si no hay o no se entiende. */
