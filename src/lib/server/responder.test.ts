@@ -123,16 +123,17 @@ test('ML_RESPUESTA_PUBLICA: valida texto vacío, largo e id no numérico antes d
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-test('ML_RESPUESTA_PUBLICA: 401 de la integración = sesión de la cuenta vencida, un solo intento', async () => {
-  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
-  chatwoot(Response.json({ error: 'Sin sesión', login_url: 'https://ml.example.com/login' }, { status: 401 }));
-  const err = await responderPregunta(pedido).catch((e) => e);
-  expect(err).toMatchObject({ status: 502, code: 'ML_SESION_VENCIDA' });
-  expect(err.message).toBe('La sesión de Mercado Libre de esta cuenta venció: hay que volver a autorizarla (https://ml.example.com/login). No se publicó nada.');
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-});
+/** La pregunta como la devuelve GET /questions/{id} de la integración, para verificar después de un error. */
+const enML = (status: string, respuesta: string | null = null) =>
+  Response.json({ connection_id: 8, question: { id: Number(QID), status, answer: respuesta ? { text: respuesta } : null } });
+const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST').length;
+const verifico = (i: number) => {
+  const { url, init } = llamada(i);
+  expect(url).toBe(`https://ml.example.com/questions/${QID}?connection_id=8`);
+  expect(init.method ?? 'GET').toBe('GET');
+};
 
-test('ML_RESPUESTA_PUBLICA: otro error de la integración sale con su status y mensaje', async () => {
+test('ML_RESPUESTA_PUBLICA: 400 de la integración (rechazo) sale con su mensaje, sin verificar ni reintentar', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
   chatwoot(Response.json({ error: 'La pregunta ya fue respondida' }, { status: 400 }));
   await expect(responderPregunta(pedido)).rejects.toMatchObject({
@@ -143,35 +144,82 @@ test('ML_RESPUESTA_PUBLICA: otro error de la integración sale con su status y m
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-test('ML_RESPUESTA_PUBLICA: timeout = resultado incierto, avisa que se verifique en ML y no reenvía', async () => {
+test('ML_RESPUESTA_PUBLICA: 401 y ML la sigue mostrando sin responder = sesión vencida, no se publicó', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Sin sesión', login_url: 'https://ml.example.com/login' }, { status: 401 }), enML('UNANSWERED'));
+  const err = await responderPregunta(pedido).catch((e) => e);
+  expect(err).toMatchObject({ status: 502, code: 'ML_SESION_VENCIDA' });
+  expect(err.message).toBe('La sesión de Mercado Libre de esta cuenta venció: hay que volver a autorizarla (https://ml.example.com/login). No se publicó nada.');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(posts()).toBe(1);
+  verifico(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: 401 y tampoco se puede verificar = sesión vencida, sin afirmar que no se publicó', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(
+    Response.json({ error: 'Sin sesión', login_url: 'https://ml.example.com/login' }, { status: 401 }),
+    Response.json({ error: 'Sin sesión' }, { status: 401 }),
+  );
+  const err = await responderPregunta(pedido).catch((e) => e);
+  expect(err).toMatchObject({ status: 502, code: 'ML_SESION_VENCIDA' });
+  expect(err.message).toBe(
+    'La sesión de Mercado Libre de esta cuenta venció: hay que volver a autorizarla (https://ml.example.com/login). No se pudo confirmar si se publicó: verificá en Mercado Libre antes de volver a intentar.',
+  );
+  expect(posts()).toBe(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: error después de publicar (ML ya la muestra con este texto) cuenta como publicada', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Mercado Libre respondió 500' }, { status: 502 }), enML('ANSWERED', ' Sí, le va. '));
+  await expect(responderPregunta(pedido)).resolves.toEqual({ publica: true });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(posts()).toBe(1);
+  verifico(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: error y ML la muestra respondida con otro texto = ya respondida (409)', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'upstream falló' }, { status: 500 }), enML('ANSWERED', 'Otra respuesta'));
+  await expect(responderPregunta(pedido)).rejects.toMatchObject({
+    status: 409,
+    code: 'YA_RESPONDIDA',
+    message: 'Mercado Libre muestra la pregunta respondida con otro texto: revisala en Mercado Libre.',
+  });
+  expect(posts()).toBe(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: error y ML la sigue mostrando sin responder = no se publicó, con el mensaje de la integración', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Not found' }, { status: 404 }), enML('UNANSWERED'));
+  await expect(responderPregunta(pedido)).rejects.toMatchObject({
+    status: 502,
+    code: 'ML_ERROR',
+    message: 'Mercado Libre/integración respondió 404: Not found. No se publicó.',
+  });
+  expect(posts()).toBe(1);
+  verifico(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: timeout y no se puede verificar = resultado incierto, sin reenviar', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
   fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
   const err = await responderPregunta(pedido).catch((e) => e);
-  expect(err).toMatchObject({ code: 'ML_RESULTADO_INCIERTO' });
+  expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
   expect(err.message).toContain('Verificá en Mercado Libre antes de volver a intentar');
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(posts()).toBe(1);
 });
 
-test('ML_RESPUESTA_PUBLICA: un 504 HTTP de la integración también avisa que se verifique en ML', async () => {
+test('ML_RESPUESTA_PUBLICA: 5xx y no se puede verificar = resultado incierto con el mensaje de la integración', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
-  chatwoot(Response.json({ error: 'Gateway Timeout' }, { status: 504 }));
+  chatwoot(Response.json({ error: 'Gateway Timeout' }, { status: 504 }), Response.json({ error: 'caída' }, { status: 500 }));
   const err = await responderPregunta(pedido).catch((e) => e);
   expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
   expect(err.message).toBe(
     'Mercado Libre/integración respondió 504: Gateway Timeout. No se sabe si se publicó: verificá en Mercado Libre antes de volver a intentar.',
   );
-  expect(fetchMock).toHaveBeenCalledTimes(1);
-});
-
-test('ML_RESPUESTA_PUBLICA: un 5xx de la integración también es resultado incierto (pudo publicarse en ML)', async () => {
-  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
-  chatwoot(Response.json({ error: 'upstream falló' }, { status: 500 }));
-  const err = await responderPregunta(pedido).catch((e) => e);
-  expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
-  expect(err.message).toBe(
-    'Mercado Libre/integración respondió 500: upstream falló. No se sabe si se publicó: verificá en Mercado Libre antes de volver a intentar.',
-  );
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(posts()).toBe(1);
 });
 
 test('un source_id que solo contiene los dígitos (respuesta, otro id) no cuenta como la pregunta', async () => {

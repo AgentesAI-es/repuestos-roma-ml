@@ -194,8 +194,23 @@ test('ML_RESPUESTA_PUBLICA: timeout = resultado incierto; no se reenvía y la fi
   const err = await resolverRevision(fila.id, 'Juan').catch((e) => e);
   expect(err).toMatchObject({ code: 'ML_RESULTADO_INCIERTO' });
   expect(err.message).toContain('Verificá en Mercado Libre');
-  expect(fetch).toHaveBeenCalledTimes(1);
+  // Un solo POST; la otra llamada es la verificación (GET), que también falló.
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   expect(fila.status).toBe('pendiente');
+});
+
+test('ML_RESPUESTA_PUBLICA: error después de publicar (ML ya la muestra con el texto) = la fila queda resuelta, no vuelve a pendiente', async () => {
+  publicar();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ error: 'Mercado Libre respondió 500' }, { status: 502 }))
+    .mockResolvedValueOnce(
+      Response.json({ question: { id: Number(fila.questionId), status: 'ANSWERED', answer: { text: fila.respuestaPropuesta } } }),
+    );
+  const r = await resolverRevision(fila.id, 'Juan');
+  expect(r.status).toBe('aprobado');
+  expect(fila.status).toBe('aprobado');
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
 });
 
 test('sin ML_RESPUESTA_PUBLICA no se llama a la integración: solo la nota privada, aunque falte la cuenta de ML', async () => {
