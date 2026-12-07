@@ -17,7 +17,7 @@ Branch: `feat/responder-via-integracion`.
 
 ## Tasks
 
-- **T1** — S1-S4 — worker (context backstop) — integration answer client + responder/revision/tool switch, tests, README — Risk: item 1 (publishing to ML is irreversible), item 3 (agent tool behavior) — commit: —
+- **T1** — S1-S4 — worker (context backstop) — integration answer client + responder/revision/tool switch, tests, README — Risk: item 1 (publishing to ML is irreversible), item 3 (agent tool behavior) — commit: 7662716 + 922fa81 ✅
 - **T2** — S7 — inline — "hace X" based on the right question time — commit: 64d778e ✅
 - **T3** — S5 — worker (context backstop) — account totals follow the current filter — commit: 0cd70e2 ✅
 - **T4** — S6 — inline — unify Para revisar + Sin responder, Editar/Aprobar on card — commit: 54ecf68 ✅
@@ -35,3 +35,4 @@ Branch: `feat/responder-via-integracion`.
 - **L8** — Evidence (12:10): the integration now filters by date: UNANSWERED total 12 → 1 with `from_date=2026-11-22T03:00:00.000Z`, list filtered too (earlier probe at ~11:50 showed it ignored). T3 unblocked.
 - **L9** — Evidence: T3 live check on local dev (`/api/resumen?connection=8`): no range 12/16357, default 15 days 1/1032, from=2026-12-07 1/16. New tests fail on the old code (9 failed, 13 passed) — post-hoc RED since the worker wrote code first. Slice past ~400 lines (696 in 4 commits).
 - **L10** — Integration contract from its `/openapi.json` (no reply from the session yet): `POST /questions/{id}/answer?connection_id=<int>` (id `^\d+$`), JSON body `{ "text": string 1..2000 }` (AnswerBody); 200 AnswerResult `{ ok, connection_id, seller_id, question, item, publication }`; 400 Error `{ error, ok, details[] }` (body or id invalid); 401 Unauthorized `{ error, login_url }` (no OAuth session). Same bearer as the GETs. Other ML errors (already answered/closed) are not documented: treat any non-2xx generically.
+- **L11** — Evidence T1: worker RED/GREEN per file (ml-api 5, responder 6, revision 7, tool 4 failing first). Independent verify (gentle-ai-verify): S1-S4 pass, no blockers; non-blocking applied inline: integration 5xx = uncertain outcome, tool descripcion updated. Native review review-9a9ddadb078d37e3 (lenses risk, resilience, reliability) approved; advisory R3-http504-warning (HTTP 504 kept generic message) fixed in 922fa81 (assess: medium, review not due). Final: vitest 141 passed / 9 skipped, astro check 0 errors, build OK. Not tested against the real integration POST (never published from tests). Branch total 1279 authored lines in 7 commits.
