@@ -71,6 +71,17 @@ export function enPestana(tab: Tab, map: AgentResponseMap, question: Pick<Questi
   return question.status === 'UNANSWERED' || estado !== 'respondida';
 }
 
+/**
+ * La hora de la última respuesta de una pregunta, para "Respondidas": la publicada
+ * en ML; si no hay, cuándo se aprobó o editó en el panel; si tampoco, la de la pregunta.
+ */
+export function horaUltimaRespuesta(
+  question: Pick<Question, 'date_created' | 'answer'>,
+  agent: Pick<AgentResponse, 'status' | 'revisadoEn'> | undefined,
+): string | null {
+  return question.answer?.date_created ?? (agent && agent.status !== 'pendiente' ? agent.revisadoEn : null) ?? question.date_created;
+}
+
 /** Milisegundos de una fecha ISO; NaN si no hay o no se entiende. */
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : Number.NaN);
 
