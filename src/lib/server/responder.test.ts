@@ -201,6 +201,29 @@ test('ML_RESPUESTA_PUBLICA: error y ML la sigue mostrando sin responder = no se 
   verifico(1);
 });
 
+test('ML_RESPUESTA_PUBLICA: 5xx y ML la muestra sin responder = sigue incierto (el POST pudo seguir en curso)', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Gateway Timeout' }, { status: 504 }), enML('UNANSWERED'));
+  const err = await responderPregunta(pedido).catch((e) => e);
+  expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
+  expect(err.message).toBe(
+    'Mercado Libre/integración respondió 504: Gateway Timeout. No se sabe si se publicó: verificá en Mercado Libre antes de volver a intentar.',
+  );
+  expect(posts()).toBe(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: timeout y ML la muestra sin responder = sigue incierto', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(enML('UNANSWERED'));
+  const err = await responderPregunta(pedido).catch((e) => e);
+  expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
+  expect(err.message).toContain('Verificá en Mercado Libre antes de volver a intentar');
+  expect(posts()).toBe(1);
+});
+
 test('ML_RESPUESTA_PUBLICA: timeout y no se puede verificar = resultado incierto, sin reenviar', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
   fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('timed out', 'TimeoutError'));

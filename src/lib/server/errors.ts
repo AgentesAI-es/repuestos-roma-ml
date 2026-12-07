@@ -38,7 +38,10 @@ export async function publicarEnML(connectionId: number, questionId: string, tex
       if (enML.answer?.text?.trim() === texto.trim()) return { ok: true, verificada: true };
       throw new HttpError(409, 'Mercado Libre muestra la pregunta respondida con otro texto: revisala en Mercado Libre.', 'YA_RESPONDIDA');
     }
-    const noSePublico = enML?.status === 'UNANSWERED';
+    // "Sin responder" solo prueba que no se publicó si la integración ya terminó (respondió un 4xx).
+    // Tras un timeout o un 5xx el POST pudo seguir en curso y publicarse después de esta lectura.
+    const termino = err.status < 500 && !(err.body as { sinRespuesta?: boolean } | undefined)?.sinRespuesta;
+    const noSePublico = termino && enML?.status === 'UNANSWERED';
 
     if (err.status === 401) {
       const login = (err.body as { login_url?: string } | null)?.login_url;
