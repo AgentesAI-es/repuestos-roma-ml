@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysAgoDay } from './format';
+import { daysAgoDay, timeAgo } from './format';
 
 describe('daysAgoDay', () => {
   it('returns the Argentine calendar day N days before now', () => {
@@ -14,5 +14,33 @@ describe('daysAgoDay', () => {
 
   it('returns today for 0', () => {
     expect(daysAgoDay(0, Date.parse('2026-12-03T15:00:00Z'))).toBe('2026-12-03');
+  });
+});
+
+describe('timeAgo', () => {
+  const now = Date.parse('2026-12-07T15:00:00Z');
+  const ago = (ms: number) => timeAgo(new Date(now - ms).toISOString(), now);
+  const MIN = 60_000;
+  const H = 60 * MIN;
+  const D = 24 * H;
+
+  it('counts whole elapsed units, never rounding up', () => {
+    expect(ago(59 * 1000)).toBe('recién');
+    expect(ago(59.9 * MIN)).toBe('hace 59 min');
+    expect(ago(90 * MIN)).toBe('hace 1 h');
+    expect(ago(23.9 * H)).toBe('hace 23 h');
+    expect(ago(36 * H)).toBe('hace 1 d');
+    expect(ago(84 * D + 23 * H)).toBe('hace 84 d');
+  });
+
+  it('uses the question time with its own offset and nanosecond fraction from ML', () => {
+    // 11:30:31 at -04:00 is 15:30:31Z: 30 min short of 84 days before 15:00Z, and just past it at 15:31Z.
+    expect(timeAgo('2026-09-14T11:30:31.453914092-04:00', now)).toBe('hace 83 d');
+    expect(timeAgo('2026-09-14T11:30:31.453914092-04:00', Date.parse('2026-12-07T15:31:00Z'))).toBe('hace 84 d');
+  });
+
+  it('returns empty for a missing or invalid date', () => {
+    expect(timeAgo(null, now)).toBe('');
+    expect(timeAgo('no es fecha', now)).toBe('');
   });
 });

@@ -10,16 +10,20 @@ export function formatDate(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : dateFmt.format(d);
 }
 
-export function timeAgo(iso: string | null | undefined): string {
+/**
+ * Cuánto pasó desde `iso` (la hora de la pregunta en ML, con su offset), en
+ * unidades enteras ya cumplidas: 36 h es "hace 1 d", nunca "hace 2 d".
+ */
+export function timeAgo(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '';
-  const diff = Date.now() - new Date(iso).getTime();
+  const diff = now - new Date(iso).getTime();
   if (Number.isNaN(diff)) return '';
-  const min = Math.round(diff / 60_000);
+  const min = Math.floor(diff / 60_000);
   if (min < 1) return 'recién';
   if (min < 60) return `hace ${min} min`;
-  const h = Math.round(min / 60);
+  const h = Math.floor(min / 60);
   if (h < 24) return `hace ${h} h`;
-  return `hace ${Math.round(h / 24)} d`;
+  return `hace ${Math.floor(h / 24)} d`;
 }
 
 export function formatPrice(price: number | null | undefined, currency: string | null | undefined): string {
