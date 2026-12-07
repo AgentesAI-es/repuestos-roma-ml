@@ -152,6 +152,17 @@ test('ML_RESPUESTA_PUBLICA: timeout = resultado incierto, avisa que se verifique
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+test('ML_RESPUESTA_PUBLICA: un 504 HTTP de la integración también avisa que se verifique en ML', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Gateway Timeout' }, { status: 504 }));
+  const err = await responderPregunta(pedido).catch((e) => e);
+  expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
+  expect(err.message).toBe(
+    'Mercado Libre/integración respondió 504: Gateway Timeout. No se sabe si se publicó: verificá en Mercado Libre antes de volver a intentar.',
+  );
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
 test('ML_RESPUESTA_PUBLICA: un 5xx de la integración también es resultado incierto (pudo publicarse en ML)', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
   chatwoot(Response.json({ error: 'upstream falló' }, { status: 500 }));

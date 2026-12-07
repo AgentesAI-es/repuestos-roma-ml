@@ -29,9 +29,11 @@ export async function publicarEnML(connectionId: number, questionId: string, tex
         'ML_SESION_VENCIDA',
       );
     }
-    // Resultado incierto: el mensaje ya dice que se verifique en ML antes de reintentar.
-    if (err.status === 504) throw new HttpError(504, err.message, 'ML_RESULTADO_INCIERTO');
-    // Un 5xx de la integración puede venir después de que ML ya publicó: tampoco se sabe.
+    // El POST no volvió (timeout o red): el mensaje ya dice que se verifique en ML antes de reintentar.
+    if ((err.body as { sinRespuesta?: boolean } | undefined)?.sinRespuesta) {
+      throw new HttpError(504, err.message, 'ML_RESULTADO_INCIERTO');
+    }
+    // Un 5xx de la integración (504 incluido) puede venir después de que ML ya publicó: tampoco se sabe.
     if (err.status >= 500) {
       throw new HttpError(
         504,

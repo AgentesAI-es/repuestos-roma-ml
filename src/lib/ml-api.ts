@@ -45,6 +45,8 @@ async function request<T>(path: string, query: Query = {}, { method = 'GET', bod
       throw new ApiError(
         `No se pudo confirmar si la respuesta se publicó (${(err as Error).message}). Verificá en Mercado Libre antes de volver a intentar.`,
         504,
+        // Sin respuesta HTTP: el mensaje ya es el aviso completo.
+        { sinRespuesta: true },
       );
     }
     throw new ApiError(`No se pudo conectar con la API de Mercado Libre (${(err as Error).message}).`, 502);
