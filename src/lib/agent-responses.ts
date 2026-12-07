@@ -19,7 +19,7 @@ export type AgentResponseMap = Map<number, AgentResponse>;
 export const AGENT_STATUSES: AgentStatus[] = ['pendiente', 'respondida', 'sin_responder'];
 
 export const AGENT_STATUS_META: Record<AgentStatus, { label: string; hint: string }> = {
-  pendiente: { label: 'Pendiente de revisión', hint: 'El agente propuso una respuesta y espera una decisión' },
+  pendiente: { label: 'Para revisar', hint: 'El agente propuso una respuesta y espera una decisión' },
   respondida: { label: 'Respondida', hint: 'Respuesta aprobada o editada, o ya respondida en Mercado Libre' },
   sin_responder: { label: 'Sin responder', hint: 'Nadie la respondió todavía' },
 };
@@ -44,6 +44,28 @@ export function agentStatusOf(map: AgentResponseMap, question: Pick<Question, 'i
   if (question.status === 'ANSWERED' || response?.status === 'aprobado' || response?.status === 'editado') return 'respondida';
   if (response?.status === 'pendiente') return 'pendiente';
   return 'sin_responder';
+}
+
+/**
+ * Las pestañas de la bandeja. "Sin responder" junta lo que nadie respondió y
+ * lo que el agente propuso y espera revisión (antes "Para revisar").
+ */
+export type Tab = 'sin_responder' | 'aprobadas' | 'respondida' | 'todas';
+
+const TABS_VALIDAS: Tab[] = ['sin_responder', 'aprobadas', 'respondida', 'todas'];
+
+/** La pestaña pedida en la URL; `pendiente` (la vieja "Para revisar") abre "Sin responder". */
+export function tabDeParametro(valor: string | null | undefined): Tab | null {
+  if (valor === 'pendiente') return 'sin_responder';
+  return (TABS_VALIDAS as (string | null | undefined)[]).includes(valor) ? (valor as Tab) : null;
+}
+
+/** Si una pregunta va en esa pestaña, según ML y la fila del agente. */
+export function enPestana(tab: Tab, map: AgentResponseMap, question: Pick<Question, 'id' | 'status'>): boolean {
+  if (tab === 'todas') return true;
+  if (tab === 'aprobadas') return ['aprobado', 'editado'].includes(map.get(question.id)?.status ?? '');
+  const estado = agentStatusOf(map, question);
+  return tab === 'respondida' ? estado === 'respondida' : estado !== 'respondida';
 }
 
 /** Milisegundos de una fecha ISO; NaN si no hay o no se entiende. */
