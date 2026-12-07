@@ -36,6 +36,8 @@ interface Env {
   CHATWOOT_ADMIN_TOKEN?: string;
   CHATWOOT_TIMEOUT_MS?: number;
   ML_RESPUESTA_PUBLICA?: boolean;
+  ML_API_URL?: string;
+  ML_API_TOKEN?: string;
   ERP_API_URL?: string;
   ERP_API_KEY?: string;
   FORZAR_REVISION?: boolean;
@@ -51,6 +53,8 @@ export function setEnv(v: Env) {
   if ('CHATWOOT_ADMIN_TOKEN' in v) CHATWOOT_ADMIN_TOKEN = v.CHATWOOT_ADMIN_TOKEN;
   if ('CHATWOOT_TIMEOUT_MS' in v) CHATWOOT_TIMEOUT_MS = v.CHATWOOT_TIMEOUT_MS!;
   if ('ML_RESPUESTA_PUBLICA' in v) ML_RESPUESTA_PUBLICA = v.ML_RESPUESTA_PUBLICA!;
+  if ('ML_API_URL' in v) ML_API_URL = v.ML_API_URL!;
+  if ('ML_API_TOKEN' in v) ML_API_TOKEN = v.ML_API_TOKEN;
   if ('ERP_API_URL' in v) ERP_API_URL = v.ERP_API_URL;
   if ('ERP_API_KEY' in v) ERP_API_KEY = v.ERP_API_KEY;
   if ('FORZAR_REVISION' in v) FORZAR_REVISION = v.FORZAR_REVISION!;

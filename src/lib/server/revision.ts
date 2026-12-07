@@ -8,7 +8,7 @@
  */
 import { CHATWOOT_BOT_TOKEN, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje } from './chatwoot';
-import { HttpError } from './errors';
+import { HttpError, publicarEnML } from './errors';
 import * as repo from './revision-db';
 import type { FilaRevision } from './revision-db';
 
@@ -79,16 +79,18 @@ export const encabezadoRevision = (status: 'aprobado' | 'editado', revisadoPor: 
  * ya estaba resuelta (dos personas a la vez no se pisan: la toma es un UPDATE
  * condicionado a `pendiente`).
  *
- * Con `ML_RESPUESTA_PUBLICA`, el texto final sale como mensaje público en la
- * conversación de Chatwoot, y el inbox de ML lo publica (no se puede deshacer):
- * solo el texto, sin encabezado, porque lo lee el comprador; quién lo revisó
- * queda en la fila. Un único mensaje: una nota aparte que fallara después de
- * publicar devolvería la fila a `pendiente` y se podría publicar dos veces.
- * Sin `ML_RESPUESTA_PUBLICA`, deja una nota privada con el texto final.
+ * Con `ML_RESPUESTA_PUBLICA`, el texto final se publica en ML por la
+ * integración (`answerQuestion`) usando el `question_id` y la cuenta de la fila:
+ * se responde a ESA pregunta, no a la última de la conversación. No pasa por
+ * Chatwoot (ni hace falta su token) y no se puede deshacer ni se reintenta. Sin
+ * `ML_RESPUESTA_PUBLICA`, no se publica nada: solo queda una nota privada en
+ * Chatwoot con el encabezado y el texto final.
  *
- * La fila se toma primero y el mensaje va después: si Chatwoot falla, la fila
- * vuelve a `pendiente` y el error sale como 502, así nunca queda resuelta sin
- * mensaje ni hay dos mensajes por dos personas a la vez.
+ * La fila se toma primero y la publicación o la nota van después: si fallan, la
+ * fila vuelve a `pendiente` y el error sale tal cual, así nunca queda resuelta
+ * sin salida ni hay dos salidas por dos personas a la vez. Un timeout al
+ * publicar deja el resultado incierto: el mensaje pide verificar en ML antes de
+ * reintentar.
  */
 export async function resolverRevision(
   id: string,
@@ -103,8 +105,16 @@ export async function resolverRevision(
   if (texto.length > 2000) {
     throw new HttpError(400, 'Mercado Libre acepta hasta 2000 caracteres por respuesta.', 'MUY_LARGA');
   }
-  const conNota = actual.cwAccountId && actual.cwConversationId;
-  // Antes de tomar la fila: sin token no hay nota, y no tiene sentido marcarla.
+  const conNota = !ML_RESPUESTA_PUBLICA && actual.cwAccountId && actual.cwConversationId;
+  // Antes de tomar la fila: sin pregunta o cuenta de ML no hay a quién responder, y no tiene sentido marcarla.
+  if (ML_RESPUESTA_PUBLICA && (!actual.questionId || !actual.meliConnectionId)) {
+    throw new HttpError(
+      422,
+      'Esta respuesta no tiene la pregunta o la cuenta de Mercado Libre guardadas: no se puede publicar desde el panel. Respondela desde Mercado Libre.',
+      'SIN_PREGUNTA_ML',
+    );
+  }
+  // Sin token no hay nota, y no tiene sentido marcarla.
   if (conNota && !CHATWOOT_BOT_TOKEN) {
     throw new HttpError(
       500,
@@ -120,19 +130,23 @@ export async function resolverRevision(
     throw ahora ? yaResuelta(ahora) : new HttpError(404, 'La respuesta no existe.', 'NO_EXISTE');
   }
 
-  if (conNota) {
-    try {
+  try {
+    if (ML_RESPUESTA_PUBLICA) {
+      await publicarEnML(actual.meliConnectionId!, actual.questionId!, texto);
+    } else if (conNota) {
       await enviarMensaje({
         accountId: actual.cwAccountId!,
         conversationId: actual.cwConversationId!,
-        contenido: ML_RESPUESTA_PUBLICA ? texto : `${encabezadoRevision(status, revisadoPor)}\n\n${texto}`,
-        privado: !ML_RESPUESTA_PUBLICA,
+        contenido: `${encabezadoRevision(status, revisadoPor)}
+
+${texto}`,
+        privado: true,
         token: CHATWOOT_BOT_TOKEN!,
       });
-    } catch (err) {
-      await repo.devolverAPendiente(id, status, revisadoEn);
-      throw err;
     }
+  } catch (err) {
+    await repo.devolverAPendiente(id, status, revisadoEn);
+    throw err;
   }
   return fila;
 }

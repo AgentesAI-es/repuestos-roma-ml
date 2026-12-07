@@ -29,7 +29,7 @@ flowchart TD
     enviar["<b>HM-ML</b><br/>7. Tool enviar_respuesta<br/>POST /api/tool-execution<br/>{ respuesta, revision }"]
     q_rev{"¿revision: true?"}
     q_pub{"¿ML_RESPUESTA_PUBLICA = true?"}
-    publica["<b>CHATWOOT</b><br/>Mensaje público → ML lo publica<br/>⚠ no se puede deshacer"]
+    publica["<b>HM-ML → INTEGRACIÓN ML</b><br/>POST /questions/{id}/answer por question_id<br/>⚠ no se puede deshacer · no pasa por Chatwoot"]
     privada_sin["<b>CHATWOOT</b><br/>Nota privada<br/>No entra a la cola: el panel la muestra 'Sin responder'"]
     pendiente["<b>HM-ML</b><br/>8. Fila en respuesta_agente (status = pendiente)<br/>+ nota privada en Chatwoot '⏳ Pendiente de revisión'"]
     panel["<b>HM-ML · PANEL</b><br/>9. Una persona revisa la propuesta<br/>(sección del sidebar de Chatwoot)"]
@@ -39,7 +39,7 @@ flowchart TD
     guardar["<b>HM-ML</b><br/>10. Guarda el texto final y quién revisó<br/>(solo si la fila sigue pendiente)"]
     q_pub_rev{"¿ML_RESPUESTA_PUBLICA = true?"}
     nota_final["<b>CHATWOOT</b><br/>11. Nota privada con la respuesta final<br/>Si Chatwoot falla, la fila vuelve a pendiente"]
-    postear["<b>CHATWOOT → MERCADO LIBRE</b><br/>11. Mensaje público con el texto final → ML lo publica<br/>⚠ no se puede deshacer · si Chatwoot falla, la fila vuelve a pendiente"]
+    postear["<b>HM-ML → INTEGRACIÓN ML</b><br/>11. POST /questions/{id}/answer con el texto final, por question_id<br/>⚠ no se puede deshacer · si falla, la fila vuelve a pendiente"]
 
     pregunta --> inbox
     inbox -- dispara --> bot
@@ -101,12 +101,12 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `TOOL_API_KEY`        | Key que manda el framework del agente a `/api/tool-execution` (`x-api-key` o `?apiKey=`). Vacía = tools deshabilitadas (503) |
 | `MCP_API_KEY`         | Clave del MCP `/mcp` (`Authorization: Bearer <clave>`). Separada de `TOOL_API_KEY`. Vacía = MCP deshabilitado (503) |
 | `CHATWOOT_URL`        | URL de Chatwoot: desde donde se embebe el panel y a donde van las respuestas y notas |
-| `CHATWOOT_ADMIN_TOKEN` | Token de usuario de Chatwoot: "Responder" lo usa para encontrar la conversación y enviar |
-| `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita |
+| `CHATWOOT_ADMIN_TOKEN` | Token de usuario de Chatwoot: "Responder" lo usa para encontrar la conversación y dejar la nota privada (solo con `ML_RESPUESTA_PUBLICA=false`) |
+| `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita solo con `ML_RESPUESTA_PUBLICA=false` (la nota privada) |
 | `CHATWOOT_TIMEOUT_MS` | Timeout de Chatwoot (default `8000`)                               |
-| `ML_RESPUESTA_PUBLICA`| `true` = se publica en ML una respuesta del agente sin revisión, y la que se aprueba o edita en el panel. Default `false`: todo nota privada |
+| `ML_RESPUESTA_PUBLICA`| `true` = se publica en ML, por la integración (`POST /questions/{id}/answer`, nada pasa por Chatwoot), una respuesta del agente sin revisión, la que se aprueba o edita en el panel y la de "Responder". Default `false`: todo nota privada en Chatwoot |
 | `FORZAR_REVISION`     | `true` = todo lo que manda el agente va a la cola de revisión (nota privada), aunque pida `revision: false`. Con `ML_RESPUESTA_PUBLICA=true`, solo se publica lo que se aprueba en el panel. Default `false` |
-| `CHATWOOT_ACCOUNT_ID` | Cuenta de Chatwoot cuyos agentes pueden entrar (ej. `3`); también donde "Responder" busca la conversación |
+| `CHATWOOT_ACCOUNT_ID` | Cuenta de Chatwoot cuyos agentes pueden entrar (ej. `3`); también donde "Responder" busca la conversación para la nota privada |
 | `SESSION_SECRET`      | Firma de la cookie de sesión. Vacía = sesiones se pierden al reiniciar |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | Basic Auth para acceso directo fuera de Chatwoot |
 
@@ -169,7 +169,7 @@ x-api-key: {TOOL_API_KEY}
                "question_id": "meli_q_13662962403", "meli_connection_id": "8", "meli_item_id": "MLA704095902" } }
 ```
 
-- Deja el mensaje en la conversación de Chatwoot. **Sale como nota privada salvo que el agente no pida revisión Y `ML_RESPUESTA_PUBLICA=true`**: en el inbox de ML un mensaje público se publica en Mercado Libre y no se puede deshacer. `enviadoComo` le dice al agente a dónde fue.
+- **Si la respuesta es pública** (el agente no pide revisión Y `ML_RESPUESTA_PUBLICA=true`) se publica en Mercado Libre por la integración (`POST /questions/{id}/answer`), con el `question_id` y el `meli_connection_id` del contexto; no pasa por Chatwoot ni hace falta su token. Si falta alguno, responde 422 `SIN_PREGUNTA_ML` y no publica (no cae a Chatwoot); `cwMessageId` es `null`. Publicar no se deshace ni se reintenta. **Si no** (pidió revisión, `FORZAR_REVISION` o `ML_RESPUESTA_PUBLICA` apagado), deja una nota privada en la conversación de Chatwoot. `enviadoComo` le dice al agente a dónde fue.
 - Con `revision: true` registra la propuesta en `respuesta_agente` (la nota lleva "⏳ Pendiente de revisión"; la tabla guarda el texto limpio). **Una fila por pregunta**: si el agente la vuelve a mandar pendiente, se pisa; si ya está resuelta, no se toca y se le avisa (`registro: "ya_resuelta"`). Es un solo `INSERT … ON CONFLICT … WHERE status = 'pendiente'`.
 - Registra después de enviar y sin fallar si el registro falla: el mensaje ya salió, y un error haría que el agente reintente y lo duplique.
 - Respuestas: 200 `{ ok, tool, resultado }`; 400 con `detalles` por campo (el agente se corrige); 401 key inválida; 503 sin `TOOL_API_KEY`; 502 si falla Chatwoot.
@@ -203,11 +203,11 @@ Cada card muestra el código del artículo del ERP ("Código artículo: COD123",
 
 ### Responder a mano (`POST /api/responder`)
 
-En **Sin responder**, cada card tiene **Responder**: una persona escribe la respuesta y sale por la conversación de Chatwoot de esa pregunta.
+En **Sin responder**, cada card tiene **Responder**: una persona escribe la respuesta. Con `ML_RESPUESTA_PUBLICA=true` se publica directo en Mercado Libre por la integración (`POST /questions/{id}/answer?connection_id=<id>` con `{ "text": ... }`, por `question_id`), sin Chatwoot y sin sus tokens; antes se vuelve a pedir la pregunta a ML y, si ya no está sin responder, 409. Sin ella, queda una nota privada en la conversación de Chatwoot de esa pregunta, como sigue.
 
 - La pregunta se vuelve a pedir a ML: si ya no está `UNANSWERED`, no se envía (409).
-- Una conversación agrupa varias preguntas del mismo comprador y publicación. Se filtran con `POST /conversations/filter` por el atributo `meli_item_id` (hasta 4 páginas) y de cada una se leen los mensajes (`GET /conversations/<id>/messages`, y los lotes más viejos con `?before=<id menor>`, hasta 10 por conversación o agotar el historial) buscando el mensaje **entrante** con `source_id` exactamente `meli_q_<id>`. La respuesta se envía a esa conversación como respuesta a ese mensaje (`content_attributes.in_reply_to`, solo visual). El mensaje público empieza con `Responder a <id>: `: el conector de ML ignora `in_reply_to` y sin ese prefijo publicaría en la pregunta sin responder más nueva de la conversación; con él publica en esa pregunta y lo saca del texto. Si ninguno coincide (lo normal en preguntas anteriores a la integración), no se manda nada (404): el aviso dice que se responda desde Mercado Libre y el form no se reabre.
-- Usa `CHATWOOT_ADMIN_TOKEN` (token de **usuario**; el del bot da 401 al buscar) y `CHATWOOT_ACCOUNT_ID`. Con `ML_RESPUESTA_PUBLICA=true` es un mensaje público (ML lo publica, pide confirmación, no se puede deshacer); sin ella, una nota privada con quién respondió.
+- Una conversación agrupa varias preguntas del mismo comprador y publicación. Se filtran con `POST /conversations/filter` por el atributo `meli_item_id` (hasta 4 páginas) y de cada una se leen los mensajes (`GET /conversations/<id>/messages`, y los lotes más viejos con `?before=<id menor>`, hasta 10 por conversación o agotar el historial) buscando el mensaje **entrante** con `source_id` exactamente `meli_q_<id>`. La nota privada se envía a esa conversación como respuesta a ese mensaje (`content_attributes.in_reply_to`, solo visual). Esta búsqueda es solo para la nota privada (`ML_RESPUESTA_PUBLICA` apagado). Si ninguno coincide (lo normal en preguntas anteriores a la integración), no se manda nada (404): el aviso dice que se responda desde Mercado Libre y el form no se reabre.
+- La nota privada (sin `ML_RESPUESTA_PUBLICA`) usa `CHATWOOT_ADMIN_TOKEN` (token de **usuario**; el del bot da 401 al buscar) y `CHATWOOT_ACCOUNT_ID` y dice quién respondió. Con `ML_RESPUESTA_PUBLICA=true` esas dos no se usan: publica por la integración (pide confirmación, no se puede deshacer, nunca se reintenta). Errores de la integración: 401 = la sesión OAuth de esa cuenta venció (se muestra el `login_url`); otros salen como "Mercado Libre/integración respondió <status>: <error>"; un timeout o un 5xx de la integración dejan el resultado incierto (pudo publicarse) y el aviso pide verificar en ML antes de reintentar.
 - Si el envío falla, la lista vuelve con el error y el form de esa pregunta reabierto con el borrador (guardado en `sessionStorage` del navegador al enviar, no en la URL ni en el servidor; `respuesta_q=<id>` indica cuál). Al enviar bien se descartan los borradores.
 - No escribe en `respuesta_agente`: la pregunta pasa a Respondidas cuando ML la marca `ANSWERED`.
 
@@ -217,7 +217,7 @@ Mientras las respuestas del agente sean notas privadas en Chatwoot (fase de desa
 
 En la bandeja, toda la card es el link al detalle: con un clic se abre en un modal sobre la lista (el mismo detalle con `?embed=1`, en un iframe; al cerrarlo, si se resolvió algo adentro, la lista se recarga). Ctrl+clic lo abre en otra pestaña. Las pendientes muestran la propuesta entera y un botón **Aprobar** que la aprueba tal cual y vuelve a la lista (`volver`, solo rutas del mismo sitio).
 
-El detalle de la pregunta es una conversación: las preguntas anteriores del comprador en esa publicación (API de ML con `item_id` + `buyer_id`), la actual y sus respuestas, en una card del alto de la pantalla donde solo scrollea el chat. Si la respuesta del agente está pendiente, abajo hay un cuadro de respuesta cargado con la propuesta. Aprobar o editar (`POST /api/revision`) registra la decisión con el nombre del agente de Chatwoot (o el usuario del Basic Auth si se entró directo). **Con `ML_RESPUESTA_PUBLICA=true` publica el texto final en Mercado Libre**: va como mensaje público en la conversación de Chatwoot, solo el texto (sin encabezado, lo lee el comprador) y en un único mensaje; quién lo revisó queda en la fila. Sin ella, no publica nada. Es un solo form que manda el texto del cuadro, y **el servidor decide el estado**: si no cambió, `aprobado`; si cambió, `editado`. Sin publicar, en los dos casos deja una nota privada en Chatwoot con el texto final. Las dos formas necesitan `CHATWOOT_BOT_TOKEN`. El orden importa: primero se toma la fila (UPDATE condicionado a `pendiente`, así dos personas a la vez no se pisan) y después va el mensaje; si Chatwoot falla, la fila vuelve a `pendiente`. Si la base falla, el panel sigue funcionando y muestra las preguntas sin datos del agente.
+El detalle de la pregunta es una conversación: las preguntas anteriores del comprador en esa publicación (API de ML con `item_id` + `buyer_id`), la actual y sus respuestas, en una card del alto de la pantalla donde solo scrollea el chat. Si la respuesta del agente está pendiente, abajo hay un cuadro de respuesta cargado con la propuesta. Aprobar o editar (`POST /api/revision`) registra la decisión con el nombre del agente de Chatwoot (o el usuario del Basic Auth si se entró directo). **Con `ML_RESPUESTA_PUBLICA=true` publica el texto final en Mercado Libre** por la integración (`POST /questions/{id}/answer`) usando el `question_id` y la cuenta guardados en la fila, así responde a esa pregunta y no a la última de la conversación; no pasa por Chatwoot. Si la fila no tiene `question_id` o `meli_connection_id`, se rechaza (422) antes de tocarla. Sin ella, no publica nada. Es un solo form que manda el texto del cuadro, y **el servidor decide el estado**: si no cambió, `aprobado`; si cambió, `editado`. Sin publicar (`ML_RESPUESTA_PUBLICA` apagado), en los dos casos deja solo una nota privada en Chatwoot con el texto final, y ahí hace falta `CHATWOOT_BOT_TOKEN`; publicando no hace falta. El orden importa: primero se toma la fila (UPDATE condicionado a `pendiente`, así dos personas a la vez no se pisan) y después va la publicación o la nota; si fallan, la fila vuelve a `pendiente`. Si la base falla, el panel sigue funcionando y muestra las preguntas sin datos del agente.
 
 ## MCP de respuestas revisadas (`/mcp`)
 

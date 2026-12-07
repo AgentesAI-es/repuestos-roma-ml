@@ -1,7 +1,7 @@
 import { z } from 'astro/zod';
 import { CHATWOOT_BOT_TOKEN, FORZAR_REVISION, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje } from '../chatwoot';
-import { HttpError } from '../errors';
+import { HttpError, publicarEnML } from '../errors';
 import { extraerPublicacionId, parsearQuestionId, registrarEnvio, type ResultadoRegistro } from '../revision';
 import type { Tool } from './index';
 
@@ -57,22 +57,48 @@ const enteroOpcional = (v: unknown) => {
 };
 
 /**
- * Deja la respuesta del agente en la conversación de Chatwoot.
+ * Entrega la respuesta del agente.
  *
- * Sale como nota privada si el agente pidió revisión, o si
- * `ML_RESPUESTA_PUBLICA` está apagado: en el inbox de ML un mensaje público se
- * publica como respuesta en Mercado Libre, y eso no se puede deshacer. El
- * resultado le dice al agente a dónde fue, para que no afirme que le contestó
- * al comprador cuando quedó en una nota.
+ * Si es pública (no pidió revisión y `ML_RESPUESTA_PUBLICA` está activo) se
+ * publica en ML por la integración, por el `question_id` del contexto y la
+ * cuenta `meli_connection_id`: nada se publica en ML a través de Chatwoot, y no
+ * hace falta su token. Sin esos datos falla con un error claro; no cae a un
+ * mensaje de Chatwoot. Publicar no se deshace ni se reintenta.
+ *
+ * Si no (el agente pidió revisión, `FORZAR_REVISION`, o `ML_RESPUESTA_PUBLICA`
+ * apagado) queda como nota privada en la conversación de Chatwoot. `enviadoComo`
+ * le dice al agente a dónde fue, para que no afirme que le contestó al comprador
+ * cuando quedó en una nota.
  *
  * Con `FORZAR_REVISION` todo va a revisión, sin importar lo que mande el agente.
  */
 export const enviarRespuesta: Tool = {
-  descripcion: 'Envía la respuesta del agente a la conversación de Chatwoot.',
+  descripcion:
+    'Publica la respuesta del agente en Mercado Libre por la integración, o la deja como nota privada en Chatwoot si pide revisión o las respuestas públicas están desactivadas.',
   async ejecutar({ payload, context }) {
     const { respuesta, revision: pedida } = PayloadSchema.parse(payload);
     const revision = pedida || FORZAR_REVISION;
     const { cw_account_id, cw_conversation_id, bot_key } = ContextSchema.parse(context);
+
+    if (!revision && ML_RESPUESTA_PUBLICA) {
+      const questionId = parsearQuestionId(context.question_id);
+      const connectionId = enteroOpcional(context.meli_connection_id);
+      if (!questionId || !connectionId) {
+        throw new HttpError(
+          422,
+          'Para publicar en Mercado Libre el contexto necesita question_id y meli_connection_id válidos: no se publicó nada.',
+          'SIN_PREGUNTA_ML',
+        );
+      }
+      await publicarEnML(connectionId, questionId, respuesta);
+      return {
+        cwMessageId: null,
+        registroId: null,
+        registro: null,
+        enviadoComo: 'respuesta_publica' as const,
+        motivo: 'Enviada al comprador.',
+      };
+    }
 
     const token = CHATWOOT_BOT_TOKEN || bot_key;
     if (!token) {
@@ -83,12 +109,11 @@ export const enviarRespuesta: Tool = {
       );
     }
 
-    const privado = revision || !ML_RESPUESTA_PUBLICA;
     const { id } = await enviarMensaje({
       accountId: cw_account_id,
       conversationId: cw_conversation_id,
       contenido: revision ? `${ENCABEZADO_REVISION}\n\n${respuesta}` : respuesta,
-      privado,
+      privado: true,
       token,
     });
 
@@ -118,20 +143,19 @@ export const enviarRespuesta: Tool = {
       registroId: registro?.id ?? null,
       /** creada / actualizada (ya había una pendiente de esta pregunta) / ya_resuelta. */
       registro: registro?.resultado ?? null,
-      enviadoComo: privado ? ('nota_privada' as const) : ('respuesta_publica' as const),
-      motivo: motivo(registro, pedida, revision, privado),
+      enviadoComo: 'nota_privada' as const,
+      motivo: motivo(registro, pedida, revision),
     };
   },
 };
 
 /** Lo que se le dice al agente sobre a dónde fue su respuesta. */
-function motivo(registro: ResultadoRegistro | null, pedida: boolean, revision: boolean, privado: boolean) {
+function motivo(registro: ResultadoRegistro | null, pedida: boolean, revision: boolean) {
   if (registro?.resultado === 'ya_resuelta') {
     const quien = registro.revisadoPor ? ` por ${registro.revisadoPor}` : '';
     return `Quedó como nota privada, pero esta pregunta ya fue revisada (${registro.status}${quien}): tu respuesta no reemplaza esa decisión.`;
   }
   if (pedida) return 'Pediste revisión: quedó como nota privada para el equipo.';
   if (revision) return 'Todas las respuestas pasan por revisión: quedó como nota privada para el equipo.';
-  if (privado) return 'Las respuestas públicas están desactivadas: quedó como nota privada.';
-  return 'Enviada al comprador.';
+  return 'Las respuestas públicas están desactivadas: quedó como nota privada.';
 }

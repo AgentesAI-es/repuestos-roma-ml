@@ -13,7 +13,13 @@ export class ApiError extends Error {
 
 type Query = Record<string, string | number | undefined | null>;
 
-async function request<T>(path: string, query: Query = {}): Promise<T> {
+interface RequestOptions {
+  method?: 'GET' | 'POST';
+  /** JSON del cuerpo (solo POST). */
+  body?: unknown;
+}
+
+async function request<T>(path: string, query: Query = {}, { method = 'GET', body: payload }: RequestOptions = {}): Promise<T> {
   if (!ML_API_TOKEN) {
     throw new ApiError('Falta configurar ML_API_TOKEN en las variables de entorno.', 500);
   }
@@ -23,13 +29,24 @@ async function request<T>(path: string, query: Query = {}): Promise<T> {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   }
 
+  const headers: Record<string, string> = { Authorization: `Bearer ${ML_API_TOKEN}`, Accept: 'application/json' };
+  if (payload !== undefined) headers['Content-Type'] = 'application/json';
+
   let res: Response;
   try {
     res = await fetch(url, {
-      headers: { Authorization: `Bearer ${ML_API_TOKEN}`, Accept: 'application/json' },
+      ...(method === 'GET' ? {} : { method, body: JSON.stringify(payload) }),
+      headers,
       signal: AbortSignal.timeout(20_000),
     });
   } catch (err) {
+    // Un POST que no volvió puede haber llegado a ML: no se sabe, y publicar no se deshace.
+    if (method !== 'GET') {
+      throw new ApiError(
+        `No se pudo confirmar si la respuesta se publicó (${(err as Error).message}). Verificá en Mercado Libre antes de volver a intentar.`,
+        504,
+      );
+    }
     throw new ApiError(`No se pudo conectar con la API de Mercado Libre (${(err as Error).message}).`, 502);
   }
 
@@ -101,6 +118,21 @@ export async function getBuyerHistory(connection_id: number, question: Question)
   const { questions } = await listQuestions({ connection_id, item_id: question.item_id, buyer_id: buyer, sort: 'desc', limit: 50 });
   if (questions.some((q) => q.item_id !== question.item_id || q.from?.id !== buyer)) return null;
   return questions.filter((q) => q.id !== question.id).reverse();
+}
+
+/**
+ * Publica la respuesta a una pregunta de ML a través de la integración. Se
+ * publica y no se deshace: nunca se reintenta sola. Un 504 es resultado
+ * incierto (no se sabe si llegó); quien llama no debe reenviar sin que alguien
+ * mire ML. Los errores traen el `error` de la integración y, en `body`, el
+ * `login_url` cuando la sesión OAuth de la cuenta venció (401).
+ */
+export function answerQuestion(connection_id: number, questionId: string, text: string) {
+  return request<unknown>(
+    `/questions/${encodeURIComponent(questionId)}/answer`,
+    { connection_id },
+    { method: 'POST', body: { text } },
+  );
 }
 
 export function getQuestion(id: string, connection_id?: number) {

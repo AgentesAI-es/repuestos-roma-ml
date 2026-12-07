@@ -121,32 +121,88 @@ test('no existe: 404', async () => {
   await expect(resolverRevision('x', 'Juan')).rejects.toMatchObject({ status: 404 });
 });
 
-// --- Con ML_RESPUESTA_PUBLICA: lo revisado se publica en ML ---
+// --- Con ML_RESPUESTA_PUBLICA: lo revisado se publica en ML por la integración, por question_id ---
 
-test('ML_RESPUESTA_PUBLICA: aprobar publica la propuesta como mensaje público, sin encabezado', async () => {
-  setEnv({ ML_RESPUESTA_PUBLICA: true });
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 778 }));
+const publicar = () => setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+const ok = () => Response.json({ ok: true, connection_id: 8 });
+
+test('ML_RESPUESTA_PUBLICA: aprobar publica la propuesta por la integración (por question_id) y no toca Chatwoot', async () => {
+  publicar();
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
   const r = await resolverRevision(fila.id, 'Juan');
   expect(r).toMatchObject({ status: 'aprobado', respuestaEnviada: 'Sí, le va.', revisadoPor: 'Juan' });
   expect(fetch).toHaveBeenCalledTimes(1);
   const [url, init] = fetch.mock.calls[0]!;
-  expect(String(url)).toBe('https://chat.example.com/api/v1/accounts/3/conversations/6459/messages');
-  expect(JSON.parse(String(init?.body))).toEqual({ content: 'Sí, le va.', message_type: 'outgoing', private: false, content_type: 'text' });
+  expect(String(url)).toBe('https://ml.example.com/questions/13662962403/answer?connection_id=8');
+  expect(init?.method).toBe('POST');
+  expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-ml');
+  expect(JSON.parse(String(init?.body))).toEqual({ text: 'Sí, le va.' });
 });
 
 test('ML_RESPUESTA_PUBLICA: editar publica el texto corregido, sin encabezado', async () => {
-  setEnv({ ML_RESPUESTA_PUBLICA: true });
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 779 }));
+  publicar();
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
   const r = await resolverRevision(fila.id, 'Juan', 'Sí, le va al Golf 94.');
   expect(r).toMatchObject({ status: 'editado', respuestaEnviada: 'Sí, le va al Golf 94.' });
   expect(fetch).toHaveBeenCalledTimes(1);
-  const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
-  expect(body).toMatchObject({ content: 'Sí, le va al Golf 94.', private: false });
+  expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual({ text: 'Sí, le va al Golf 94.' });
 });
 
-test('ML_RESPUESTA_PUBLICA: si falla la publicación, la fila vuelve a pendiente y sale 502', async () => {
-  setEnv({ ML_RESPUESTA_PUBLICA: true });
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 500 }));
-  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 502 });
+test('ML_RESPUESTA_PUBLICA: no requiere CHATWOOT_BOT_TOKEN ni conversación de Chatwoot', async () => {
+  publicar();
+  setEnv({ CHATWOOT_BOT_TOKEN: undefined });
+  fila.cwConversationId = null;
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+  await expect(resolverRevision(fila.id, 'Juan')).resolves.toMatchObject({ status: 'aprobado' });
+  expect(String(fetch.mock.calls[0]![0])).toContain('/questions/13662962403/answer');
+});
+
+test('ML_RESPUESTA_PUBLICA: sin question_id o sin cuenta de ML se rechaza antes de tomar la fila', async () => {
+  publicar();
+  const fetch = vi.spyOn(globalThis, 'fetch');
+  fila.questionId = null;
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 422, code: 'SIN_PREGUNTA_ML' });
+  fila.questionId = '13662962403';
+  fila.meliConnectionId = null;
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 422, code: 'SIN_PREGUNTA_ML' });
+  expect(repo.tomarPendiente).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(fila.status).toBe('pendiente');
+});
+
+test('ML_RESPUESTA_PUBLICA: si la integración falla, la fila vuelve a pendiente y sale el error con su mensaje', async () => {
+  publicar();
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'La pregunta ya fue respondida' }, { status: 400 }));
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({
+    status: 502,
+    message: 'Mercado Libre/integración respondió 400: La pregunta ya fue respondida',
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(fila).toMatchObject({ status: 'pendiente', respuestaEnviada: null, revisadoPor: null, revisadoEn: null });
+});
+
+test('ML_RESPUESTA_PUBLICA: 401 de la integración = sesión vencida; la fila vuelve a pendiente', async () => {
+  publicar();
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'Sin sesión', login_url: 'https://ml.example.com/login' }, { status: 401 }));
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 502, code: 'ML_SESION_VENCIDA' });
+  expect(fila.status).toBe('pendiente');
+});
+
+test('ML_RESPUESTA_PUBLICA: timeout = resultado incierto; no se reenvía y la fila vuelve a pendiente', async () => {
+  publicar();
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
+  const err = await resolverRevision(fila.id, 'Juan').catch((e) => e);
+  expect(err).toMatchObject({ code: 'ML_RESULTADO_INCIERTO' });
+  expect(err.message).toContain('Verificá en Mercado Libre');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fila.status).toBe('pendiente');
+});
+
+test('sin ML_RESPUESTA_PUBLICA no se llama a la integración: solo la nota privada, aunque falte la cuenta de ML', async () => {
+  fila.meliConnectionId = null;
+  fila.questionId = null;
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 780 }));
+  await resolverRevision(fila.id, 'Juan');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(String(fetch.mock.calls[0]![0])).toBe('https://chat.example.com/api/v1/accounts/3/conversations/6459/messages');
 });
