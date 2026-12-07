@@ -214,7 +214,7 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
                         <textarea id={`respuesta-${h.id}`} name="respuesta" class="textarea" rows="3" maxlength="2000" required placeholder="Escribí la respuesta para el comprador…"></textarea>
                         <div class="composer-foot">
                           <span class="muted composer-hint">
-                            {publica ? 'Se publica en Mercado Libre y no se puede deshacer.' : 'Queda como nota privada en Chats Manager (ML_RESPUESTA_PUBLICA desactivado).'}
+                            {publica ? 'Se publica en Mercado Libre y no se puede deshacer.' : ''}
                           </span>
                           <button class="btn btn-primary" type="submit" data-loading="Enviando…">Enviar</button>
                         </div>
