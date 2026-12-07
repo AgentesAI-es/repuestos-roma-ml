@@ -26,6 +26,14 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
   return `hace ${Math.floor(h / 24)} d`;
 }
 
+const miles = new Intl.NumberFormat('es-AR');
+
+/** Un conteo para mostrar: "1.050", "1.050+" si es una cota inferior, "—" si no hay. */
+export function formatTotal(total: number | null | undefined, parcial = false): string {
+  if (typeof total !== 'number') return '—';
+  return `${miles.format(total)}${parcial ? '+' : ''}`;
+}
+
 export function formatPrice(price: number | null | undefined, currency: string | null | undefined): string {
   if (price == null) return '';
   try {

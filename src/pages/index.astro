@@ -16,7 +16,7 @@ import {
   tabDeParametro,
   type Tab,
 } from '../lib/agent-responses';
-import { dayToIso, rangoDeParametros } from '../lib/format';
+import { dayToIso, formatTotal, rangoDeParametros } from '../lib/format';
 import type { AgentResponse, Connection, QuestionListItem } from '../lib/types';
 
 const PAGE_SIZE = 50;
@@ -60,6 +60,8 @@ const forzar = params.get('actualizar') === '1';
 let connections: Connection[] = [];
 let questions: QuestionListItem[] = [];
 let total = 0;
+// La integración cortó en el tope de ML: `total` es una cota inferior ("N+").
+let totalParcial = false;
 let loaded = false;
 let hidden = 0;
 let failedDetails = 0;
@@ -97,6 +99,7 @@ try {
       );
       questions = data.questions;
       total = data.total;
+      totalParcial = data.total_is_partial === true;
     }
     loaded = true;
   }
@@ -261,7 +264,9 @@ const returnTo = hrefWith({});
   {/* La página no scrollea: la lista vive en esta card y scrollea adentro. */}
   <div class="list-card">
   <div class="results-head">
-    <span class="muted">{loaded ? `${shown} ${shown === 1 ? 'pregunta' : 'preguntas'}` : ''}</span>
+    <span class="muted" title={totalParcial ? 'Mercado Libre no deja contar más atrás: hay al menos esta cantidad' : undefined}>
+      {loaded ? `${formatTotal(shown, totalParcial)} ${shown === 1 && !totalParcial ? 'pregunta' : 'preguntas'}` : ''}
+    </span>
     {
       loaded && totalPages > 1 && (
         <nav class="pager" aria-label="Paginación">

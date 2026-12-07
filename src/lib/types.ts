@@ -51,6 +51,10 @@ export interface QuestionsList {
   sort: 'asc' | 'desc';
   from_date: string | null;
   to_date: string | null;
+  /** Total de ML sin el filtro de fechas. */
+  total_unfiltered?: number;
+  /** Con filtro de fechas, la integración cortó el escaneo (tope de ML): `total` es una cota inferior. */
+  total_is_partial?: boolean;
   questions: QuestionListItem[];
 }
 

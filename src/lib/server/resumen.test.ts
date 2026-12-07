@@ -35,7 +35,7 @@ describe('obtenerResumen', () => {
 
   it('pide a ML y a countPending con el rango', async () => {
     const r = await obtenerResumen(1, rango);
-    expect(r).toEqual({ connection: 1, sinResponder: 5, respondidas: 5, pendientes: 4 });
+    expect(r).toEqual({ connection: 1, sinResponder: 5, respondidas: 5, pendientes: 4, sinResponderParcial: false, respondidasParcial: false });
     expect(urls.map((u) => [u.searchParams.get('status'), u.searchParams.get('from_date'), u.searchParams.get('to_date')])).toEqual([
       ['UNANSWERED', rango.desde, rango.hasta],
       ['ANSWERED', rango.desde, rango.hasta],
@@ -76,5 +76,19 @@ describe('obtenerResumen', () => {
     await obtenerResumen(6);
     expect(urls.length).toBe(antes + 4);
     expect(ultimoResumen(5, rango)).not.toBeNull();
+  });
+});
+
+describe('total parcial de la integración', () => {
+  it('marca el conteo cuyo total es una cota inferior (total_is_partial)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: URL) => {
+        const parcial = url.searchParams.get('status') === 'ANSWERED';
+        return new Response(JSON.stringify({ total: parcial ? 1050 : 3, total_is_partial: parcial, questions: [] }), { status: 200 });
+      }),
+    );
+    const r = await obtenerResumen(7, { desde: '2026-06-01T03:00:00.000Z' });
+    expect(r).toEqual({ connection: 7, sinResponder: 3, respondidas: 1050, pendientes: 4, sinResponderParcial: false, respondidasParcial: true });
   });
 });

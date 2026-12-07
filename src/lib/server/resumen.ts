@@ -23,6 +23,9 @@ export interface Resumen {
   sinResponder: number | null;
   pendientes: number | null;
   respondidas: number | null;
+  /** El total es una cota inferior (la integración cortó en el tope de ML): se muestra "N+". */
+  sinResponderParcial: boolean;
+  respondidasParcial: boolean;
 }
 
 export const RESUMEN_TTL_MS = 60_000;
@@ -84,9 +87,11 @@ async function cargar(connection: number, rango: RangoResumen, clave: string): P
 
   const value: Resumen = {
     connection,
-    sinResponder: valor(sinResponder),
-    respondidas: valor(respondidas),
+    sinResponder: valor(sinResponder)?.total ?? null,
+    respondidas: valor(respondidas)?.total ?? null,
     pendientes: valor(pendientes),
+    sinResponderParcial: valor(sinResponder)?.parcial ?? false,
+    respondidasParcial: valor(respondidas)?.parcial ?? false,
   };
   // No se cachea un resultado con fallas: que el próximo intento reintente.
   if (value.sinResponder !== null && value.respondidas !== null) cache.set(clave, { at: Date.now(), value });

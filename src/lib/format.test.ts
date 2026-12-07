@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysAgoDay, rangoDeParametros, timeAgo } from './format';
+import { daysAgoDay, formatTotal, rangoDeParametros, timeAgo } from './format';
 
 describe('daysAgoDay', () => {
   it('returns the Argentine calendar day N days before now', () => {
@@ -59,5 +59,18 @@ describe('rangoDeParametros', () => {
 
   it('respeta from y to de la URL', () => {
     expect(rango('from=2026-11-01&to=2026-11-10')).toEqual({ from: '2026-11-01', to: '2026-11-10' });
+  });
+});
+
+describe('formatTotal', () => {
+  it('separa miles y agrega "+" cuando el total es parcial', () => {
+    expect(formatTotal(16358)).toBe('16.358');
+    expect(formatTotal(1050, true)).toBe('1.050+');
+    expect(formatTotal(0, false)).toBe('0');
+  });
+
+  it('sin número muestra "—"', () => {
+    expect(formatTotal(null)).toBe('—');
+    expect(formatTotal(null, true)).toBe('—');
   });
 });

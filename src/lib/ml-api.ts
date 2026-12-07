@@ -74,21 +74,23 @@ export async function getConnections() {
 
 /**
  * Cuántas preguntas tiene una cuenta en ese estado: el `total` de ML, pidiendo
- * una sola. Con `from_date`/`to_date` (ISO) cuenta solo las de ese rango.
+ * una sola. Con `from_date`/`to_date` (ISO) cuenta solo las de ese rango; con un
+ * rango viejo la integración corta en el tope de ML y `parcial` avisa que `total`
+ * es una cota inferior.
  */
 export async function countQuestions(
   connection_id: number,
   status: 'UNANSWERED' | 'ANSWERED',
   rango: { from_date?: string; to_date?: string } = {},
 ) {
-  const { total } = await request<QuestionsList>('/questions', {
+  const { total, total_is_partial } = await request<QuestionsList>('/questions', {
     connection_id,
     status,
     limit: 1,
     from_date: rango.from_date,
     to_date: rango.to_date,
   });
-  return total;
+  return { total, parcial: total_is_partial === true };
 }
 
 export interface ListQuestionsParams {
