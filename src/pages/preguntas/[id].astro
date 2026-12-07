@@ -5,17 +5,18 @@ import SidePanel from '../../components/SidePanel.astro';
 import { getArticuloDePublicacion, type ResultadoArticulo } from '../../lib/server/articulo-api';
 import { ApiError, getBuyerHistory, getConnections, getQuestion } from '../../lib/ml-api';
 import { connectionName } from '../../lib/accounts';
-import { AGENT_STATUS_META, agentStatusOf, getAgentResponses, type AgentResponseMap } from '../../lib/agent-responses';
-import { marcarHistorial } from '../../lib/historial';
+import { agentStatusOf, getAgentResponses, type AgentResponseMap } from '../../lib/agent-responses';
+import { conversacion } from '../../lib/historial';
 import { formatDate } from '../../lib/format';
 import { ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import type { Question, QuestionDetailResponse } from '../../lib/types';
 
 /**
- * El detalle es una conversación: las preguntas anteriores del comprador en
- * esta publicación, la actual, su respuesta (la publicada en ML y/o la del
- * agente) y, si la del agente está pendiente, el cuadro para resolverla.
- * Todo en una card del alto de la pantalla; solo la conversación scrollea.
+ * El detalle es una sola lista cronológica (la más vieja primero) de las
+ * preguntas del comprador en esta publicación, la del detalle incluida. Cada
+ * una muestra su respuesta (publicada en ML y/o la del agente) y, si ML la
+ * tiene sin responder, su cuadro para resolverla ya abierto.
+ * Todo en una card del alto de la pantalla; solo la lista scrollea.
  */
 const { id = '' } = Astro.params;
 if (!/^\d+$/.test(id)) return Astro.redirect('/');
@@ -51,11 +52,9 @@ const articulo: ResultadoArticulo =
 const history = historyResult.status === 'fulfilled' ? historyResult.value : null;
 if (historyResult.status === 'rejected') console.error('[pregunta] historial', historyResult.reason);
 const agentMap: AgentResponseMap = agentResult.status === 'fulfilled' ? agentResult.value : new Map();
-const agent = q ? agentMap.get(q.id) : undefined;
-// Estado del agente de cada pregunta del historial (para saber cuáles se pueden resolver).
+// Estado del agente de cada pregunta de la lista (para saber cuáles se pueden resolver).
 const historyAgentMap: AgentResponseMap = history?.length ? await getAgentResponses(history.map((h) => h.id)) : new Map();
-const historyItems = marcarHistorial(history ?? [], historyAgentMap);
-const historyPending = historyItems.filter((h) => h.accionable).length;
+const items = q ? conversacion(q, history, new Map([...historyAgentMap, ...agentMap])) : [];
 const agentStatus = q ? agentStatusOf(agentMap, q) : 'sin_responder';
 const account =
   connectionsResult.status === 'fulfilled'
@@ -70,22 +69,20 @@ const revisionError = Astro.url.searchParams.get('revision_error');
 // Resultado de responder (vuelve de /api/responder).
 const respuestaOk = Astro.url.searchParams.get('respuesta');
 const respuestaError = Astro.url.searchParams.get('respuesta_error');
-// Responder desde acá: ML la tiene sin responder y no hay propuesta del agente.
-const canReply = !!q && !!connection && q.status === 'UNANSWERED' && agentStatus === 'sin_responder';
-
 const backHref = connection ? `/?connection=${connection}` : '/';
 const fullHref = `/preguntas/${id}${connection ? `?connection=${connection}` : ''}`;
 
-/** Otra pregunta en esta misma pantalla, conservando cuenta y modo modal. */
-const questionHref = (qid: number) => {
+// Vuelve a esta misma pantalla, con cuenta y modo modal.
+const replyReturn = (() => {
   const params = new URLSearchParams();
   if (connection) params.set('connection', String(connection));
   if (embed) params.set('embed', '1');
   const qs = params.toString();
-  return `/preguntas/${qid}${qs ? `?${qs}` : ''}`;
-};
-// Vuelve a esta misma pregunta, con cuenta y modo modal.
-const replyReturn = q ? questionHref(q.id) : '/';
+  return `/preguntas/${id}${qs ? `?${qs}` : ''}`;
+})();
+// Los avisos van junto a la pregunta afectada; si no se sabe cuál, la de esta página.
+const respuestaQ = Number(Astro.url.searchParams.get('respuesta_q'));
+const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : (q?.id ?? 0);
 ---
 
 <Layout title={q ? `Pregunta ${q.id}` : 'Pregunta'} connectionId={connection} accounts={false} fill bare={embed}>
@@ -127,142 +124,107 @@ const replyReturn = q ? questionHref(q.id) : '/';
             <SidePanel item={detail?.item} pub={detail?.publication} itemId={q.item_id} articulo={articulo} prefix="strip" />
           </details>
 
-          <div class="messages" id="messages">
-            <section class="history" aria-label="Historial con este cliente">
-              {history === null ? (
-                <p class="system">No se pudo cargar el historial del comprador en esta publicación.</p>
-              ) : history.length === 0 ? (
-                <p class="system">Es la primera pregunta de este comprador en esta publicación.</p>
-              ) : (
-                <details class="history-box" open={historyPending > 0}>
-                  <summary>
-                    Historial con este cliente en esta publicación ({history.length})
-                    {historyPending > 0 && <span class="history-pending">{historyPending} por resolver</span>}
-                  </summary>
-                  <ol class="history-list">
-                    {historyItems.map(({ question: h, estado, accionable }) => (
-                      <li class:list={['hist-item', { accionable }]}>
-                        <span class="hist-date muted">{formatDate(h.date_created)}</span>
-                        <p>{h.text}</p>
-                        {h.answer?.text && (
-                          <div class="hist-a">
-                            <span class="who">Respuesta del vendedor</span>
-                            <p>{h.answer.text}</p>
-                          </div>
+          <div class="messages" id="messages" data-qid={q.id}>
+            {history === null && (
+              <p class="system">No se pudo cargar el resto del historial del comprador en esta publicación.</p>
+            )}
+            <ol class="conv" aria-label="Preguntas de este cliente en esta publicación">
+              {items.map(({ question: h, estado, accionable, agent }) => {
+                const aqui = h.id === q.id;
+                return (
+                  <li class:list={['conv-item', { accionable, aqui }]} id={`q-${h.id}`} data-qid={h.id}>
+                    <div class="msg buyer-msg">
+                      <p>{h.text}</p>
+                      <span class="time">{formatDate(h.date_created)} · #{h.id}</span>
+                    </div>
+
+                    {h.answer?.text && (
+                      <div class="msg seller-msg">
+                        <span class="who">Publicada en Mercado Libre</span>
+                        <p>{h.answer.text}</p>
+                        <span class="time">{formatDate(h.answer.date_created)}</span>
+                      </div>
+                    )}
+                    {agent?.status === 'aprobado' && (
+                      <div class="msg seller-msg agent resuelta">
+                        <span class="who">✓ Aprobada{agent.revisadoPor && ` por ${agent.revisadoPor}`}</span>
+                        <p>{agent.respuestaEnviada ?? agent.respuestaPropuesta}</p>
+                        <span class="time">{formatDate(agent.revisadoEn)}</span>
+                      </div>
+                    )}
+                    {agent?.status === 'editado' && (
+                      <div class="msg seller-msg agent resuelta">
+                        <span class="who">✏️ Editada{agent.revisadoPor && ` por ${agent.revisadoPor}`}</span>
+                        <p>{agent.respuestaEnviada}</p>
+                        <details class="original">
+                          <summary>Propuesta original del agente</summary>
+                          <p>{agent.respuestaPropuesta}</p>
+                        </details>
+                        <span class="time">{formatDate(agent.revisadoEn)}</span>
+                      </div>
+                    )}
+
+                    {h.id === errorQid && respuestaOk && (
+                      <p class="system ok" role="status">
+                        {respuestaOk === 'publicada' ? 'Respuesta publicada en Mercado Libre.' : 'Respuesta enviada. Quedó una nota privada en Chats Manager.'}
+                      </p>
+                    )}
+                    {h.id === errorQid && revisionOk && (
+                      <p class="system ok" role="status">
+                        {publica
+                          ? revisionOk === 'editado'
+                            ? 'Respuesta editada y publicada en Mercado Libre.'
+                            : 'Respuesta aprobada y publicada en Mercado Libre.'
+                          : revisionOk === 'editado'
+                            ? 'Respuesta editada. Quedó una nota privada en Chats Manager con el texto corregido.'
+                            : 'Respuesta aprobada.'}
+                      </p>
+                    )}
+
+                    {accionable && estado === 'pendiente' && agent?.status === 'pendiente' && (
+                      <form method="post" action="/api/revision" class="composer rev-form" data-original={agent.respuestaPropuesta} data-publica={publica ? '1' : undefined}>
+                        {h.id === errorQid && revisionError && (
+                          <p class="composer-error" role="alert"><strong>No se pudo guardar.</strong> {revisionError}</p>
                         )}
-                        {accionable && (
-                          <a class="hist-open" href={questionHref(h.id)}>
-                            <span class={`hist-state ${estado}`}>{AGENT_STATUS_META[estado].label}</span>
-                            <span class="hist-cta">{estado === 'pendiente' ? 'Revisar' : 'Responder'} →</span>
-                          </a>
+                        <input type="hidden" name="id" value={agent.id} />
+                        <input type="hidden" name="question_id" value={h.id} />
+                        {connection && <input type="hidden" name="connection" value={connection} />}
+                        {embed && <input type="hidden" name="embed" value="1" />}
+                        <label class="composer-label" for={`respuesta-${h.id}`}>⏳ Propuesta del agente · podés editarla</label>
+                        <textarea id={`respuesta-${h.id}`} name="respuesta" class="textarea" rows="3" maxlength="2000" required>{agent.respuestaPropuesta}</textarea>
+                        <div class="composer-foot">
+                          <span class="muted composer-hint" data-hint>
+                            {publica
+                              ? 'Si no la tocás, se aprueba tal cual y se publica en Mercado Libre. No se puede deshacer.'
+                              : 'Si no la tocás, se aprueba tal cual. No publica nada en Mercado Libre.'}
+                          </span>
+                          <button class="btn btn-primary" type="submit" data-submit data-loading="Guardando…">Aprobar</button>
+                        </div>
+                      </form>
+                    )}
+                    {accionable && estado === 'sin_responder' && connection && (
+                      <form method="post" action="/api/responder" class="composer reply-form" data-publica={publica ? '1' : undefined}>
+                        {h.id === errorQid && respuestaError && (
+                          <p class="composer-error" role="alert"><strong>No se pudo enviar.</strong> {respuestaError}</p>
                         )}
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              )}
-            </section>
-
-            <section class="current-block" aria-label="Pregunta actual">
-              <p class="current-title">Pregunta actual · #{q.id}</p>
-              <div class="msg buyer-msg current">
-                <p>{q.text}</p>
-                <span class="time">{formatDate(q.date_created)}</span>
-              </div>
-
-            {q.answer?.text && (
-              <div class="msg seller-msg">
-                <span class="who">Publicada en Mercado Libre</span>
-                <p>{q.answer.text}</p>
-                <span class="time">{formatDate(q.answer.date_created)}</span>
-              </div>
-            )}
-
-            {agentStatus === 'pendiente' && agent?.status === 'pendiente' && (
-              <div class="msg seller-msg agent pendiente">
-                <span class="who">⏳ Propuesta del agente</span>
-                <p>{agent.respuestaPropuesta}</p>
-                <span class="time">{formatDate(agent.creadoEn)}</span>
-              </div>
-            )}
-            {agent?.status === 'aprobado' && (
-              <div class="msg seller-msg agent resuelta">
-                <span class="who">✓ Aprobada{agent.revisadoPor && ` por ${agent.revisadoPor}`}</span>
-                <p>{agent.respuestaEnviada ?? agent.respuestaPropuesta}</p>
-                <span class="time">{formatDate(agent.revisadoEn)}</span>
-              </div>
-            )}
-            {agent?.status === 'editado' && (
-              <div class="msg seller-msg agent resuelta">
-                <span class="who">✏️ Editada{agent.revisadoPor && ` por ${agent.revisadoPor}`}</span>
-                <p>{agent.respuestaEnviada}</p>
-                <details class="original">
-                  <summary>Propuesta original del agente</summary>
-                  <p>{agent.respuestaPropuesta}</p>
-                </details>
-                <span class="time">{formatDate(agent.revisadoEn)}</span>
-              </div>
-            )}
-
-            {respuestaOk && (
-              <p class="system ok" role="status">
-                {respuestaOk === 'publicada' ? 'Respuesta publicada en Mercado Libre.' : 'Respuesta enviada. Quedó una nota privada en Chats Manager.'}
-              </p>
-            )}
-
-            {revisionOk && (
-              <p class="system ok" role="status">
-                {publica
-                  ? revisionOk === 'editado'
-                    ? 'Respuesta editada y publicada en Mercado Libre.'
-                    : 'Respuesta aprobada y publicada en Mercado Libre.'
-                  : revisionOk === 'editado'
-                    ? 'Respuesta editada. Quedó una nota privada en Chats Manager con el texto corregido.'
-                    : 'Respuesta aprobada.'}
-              </p>
-            )}
-            </section>
+                        <input type="hidden" name="question_id" value={h.id} />
+                        <input type="hidden" name="connection" value={connection} />
+                        <input type="hidden" name="volver" value={replyReturn} />
+                        <label class="composer-label" for={`respuesta-${h.id}`}>Responder</label>
+                        <textarea id={`respuesta-${h.id}`} name="respuesta" class="textarea" rows="3" maxlength="2000" required placeholder="Escribí la respuesta para el comprador…"></textarea>
+                        <div class="composer-foot">
+                          <span class="muted composer-hint">
+                            {publica ? 'Se publica en Mercado Libre y no se puede deshacer.' : 'Queda como nota privada en Chats Manager (ML_RESPUESTA_PUBLICA desactivado).'}
+                          </span>
+                          <button class="btn btn-primary" type="submit" data-loading="Enviando…">Enviar</button>
+                        </div>
+                      </form>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
           </div>
-
-          {agentStatus === 'pendiente' && agent?.status === 'pendiente' && (
-            <form method="post" action="/api/revision" class="composer" data-original={agent.respuestaPropuesta} data-publica={publica ? '1' : undefined}>
-              {revisionError && (
-                <p class="composer-error" role="alert"><strong>No se pudo guardar.</strong> {revisionError}</p>
-              )}
-              <input type="hidden" name="id" value={agent.id} />
-              <input type="hidden" name="question_id" value={q.id} />
-              {connection && <input type="hidden" name="connection" value={connection} />}
-              {embed && <input type="hidden" name="embed" value="1" />}
-              <label class="composer-label" for="respuesta">Respuesta a enviar · podés editarla</label>
-              <textarea id="respuesta" name="respuesta" class="textarea" rows="3" maxlength="2000" required>{agent.respuestaPropuesta}</textarea>
-              <div class="composer-foot">
-                <span class="muted composer-hint" data-hint>
-                  {publica
-                    ? 'Si no la tocás, se aprueba tal cual y se publica en Mercado Libre. No se puede deshacer.'
-                    : 'Si no la tocás, se aprueba tal cual. No publica nada en Mercado Libre.'}
-                </span>
-                <button class="btn btn-primary" type="submit" data-submit data-loading="Guardando…">Aprobar</button>
-              </div>
-            </form>
-          )}
-          {canReply && (
-            <form method="post" action="/api/responder" class="composer reply-form" id="responder-form" data-publica={publica ? '1' : undefined}>
-              {respuestaError && (
-                <p class="composer-error" role="alert"><strong>No se pudo enviar.</strong> {respuestaError}</p>
-              )}
-              <input type="hidden" name="question_id" value={q.id} />
-              <input type="hidden" name="connection" value={connection} />
-              <input type="hidden" name="volver" value={replyReturn} />
-              <label class="composer-label" for="respuesta-nueva">Responder a esta pregunta</label>
-              <textarea id="respuesta-nueva" name="respuesta" class="textarea" rows="3" maxlength="2000" required placeholder="Escribí la respuesta para el comprador…"></textarea>
-              <div class="composer-foot">
-                <span class="muted composer-hint">
-                  {publica ? 'Se publica en Mercado Libre y no se puede deshacer.' : 'Queda como nota privada en Chats Manager (ML_RESPUESTA_PUBLICA desactivado).'}
-                </span>
-                <button class="btn btn-primary" type="submit" data-loading="Enviando…">Enviar</button>
-              </div>
-            </form>
-          )}
         </section>
 
         <aside class="card side">
@@ -306,14 +268,11 @@ const replyReturn = q ? questionHref(q.id) : '/';
     });
   });
 
-  // Como un chat: arranca abajo, en la pregunta actual.
-  const messages = document.getElementById('messages');
-  if (messages) messages.scrollTop = messages.scrollHeight;
-
   // Responder una pregunta sin propuesta: igual que la card de la bandeja. Publicar en ML no se
   // deshace (se confirma) y el borrador se guarda en el navegador por si el envío falla.
-  const replyForm = document.querySelector<HTMLFormElement>('form.reply-form');
-  if (replyForm) {
+  // Hay un formulario por pregunta: todo se resuelve dentro de cada uno.
+  const urlParams = new URLSearchParams(location.search);
+  document.querySelectorAll<HTMLFormElement>('form.reply-form').forEach((replyForm) => {
     const id = replyForm.querySelector<HTMLInputElement>('input[name="question_id"]')?.value ?? '';
     const clave = `responder:${id}`;
     const area = replyForm.querySelector('textarea');
@@ -336,18 +295,16 @@ const replyReturn = q ? questionHref(q.id) : '/';
       }
     });
     try {
-      const params = new URLSearchParams(location.search);
-      if (params.has('respuesta_error') && params.get('respuesta_q') === id) {
+      if (urlParams.has('respuesta_error') && urlParams.get('respuesta_q') === id) {
         const borrador = sessionStorage.getItem(clave);
         if (area && borrador != null) area.value = borrador;
-        area?.focus();
       }
     } catch {
       // sessionStorage no disponible: nada que restaurar.
     }
-  }
+  });
   try {
-    if (new URLSearchParams(location.search).has('respuesta')) {
+    if (urlParams.has('respuesta')) {
       for (const k of Object.keys(sessionStorage)) if (k.startsWith('responder:')) sessionStorage.removeItem(k);
     }
   } catch {
@@ -356,11 +313,11 @@ const replyReturn = q ? questionHref(q.id) : '/';
 
   // El botón dice lo que va a pasar: sin cambios se aprueba; con cambios, se
   // envía editada (la API decide igual, esto es solo el texto).
-  const form = document.querySelector<HTMLFormElement>('form.composer:not(.reply-form)');
-  const textarea = form?.querySelector('textarea');
-  const submit = form?.querySelector<HTMLButtonElement>('[data-submit]');
-  const hint = form?.querySelector<HTMLElement>('[data-hint]');
-  if (form && textarea && submit && hint) {
+  document.querySelectorAll<HTMLFormElement>('form.rev-form').forEach((form) => {
+    const textarea = form.querySelector('textarea');
+    const submit = form.querySelector<HTMLButtonElement>('[data-submit]');
+    const hint = form.querySelector<HTMLElement>('[data-hint]');
+    if (!textarea || !submit || !hint) return;
     const original = (form.dataset.original ?? '').trim();
     const publica = form.dataset.publica === '1';
     const autosize = () => {
@@ -381,6 +338,22 @@ const replyReturn = q ? questionHref(q.id) : '/';
     };
     textarea.addEventListener('input', update);
     update();
+  });
+
+  // Al abrir: la pregunta de esta página (o la del último error al responder), con su
+  // textarea enfocado si es accionable. Si no tiene textarea, abajo (la más reciente).
+  const messages = document.getElementById('messages');
+  if (messages) {
+    const errorQ = urlParams.get('respuesta_q');
+    const objetivo = errorQ && document.getElementById(`q-${errorQ}`) ? errorQ : messages.dataset.qid;
+    const item = document.getElementById(`q-${objetivo}`);
+    const area = item?.querySelector<HTMLTextAreaElement>('textarea');
+    if (item && area) {
+      item.scrollIntoView({ block: 'center' });
+      area.focus({ preventScroll: true });
+    } else {
+      messages.scrollTop = messages.scrollHeight;
+    }
   }
 </script>
 
@@ -446,22 +419,11 @@ const replyReturn = q ? questionHref(q.id) : '/';
   }
   /* Con pocos mensajes, la conversación va pegada abajo (como un chat y como el esqueleto del modal). */
   .messages > :first-child { margin-top: auto; }
-  .history { display: flex; flex-direction: column; }
-  .history-box { border: 1px dashed rgb(var(--border-container)); border-radius: 10px; background: var(--surface); }
-  .history-box > summary { cursor: pointer; padding: 8px 12px; font-size: 13px; font-weight: 500; color: var(--text-muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .history-pending { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: rgb(var(--solid-amber)); color: rgb(var(--amber-12)); }
-  .history-list { list-style: none; margin: 0; padding: 0 12px 10px; display: flex; flex-direction: column; gap: 8px; }
-  .hist-item { padding: 8px 10px; border-radius: 8px; background: rgb(var(--alpha-1)); font-size: 13px; opacity: 0.85; }
-  .hist-item.accionable { opacity: 1; border: 1px solid rgb(var(--border-container)); }
-  .hist-item p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .hist-date { font-size: 11px; }
-  .hist-a { margin-top: 6px; padding-left: 8px; border-left: 2px solid rgb(var(--border-container)); color: var(--text-muted); }
-  .hist-open { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgb(var(--alpha-2)); text-decoration: none !important; }
-  .hist-state { font-size: 12px; font-weight: 500; color: var(--text-muted); }
-  .hist-state.pendiente { color: rgb(var(--amber-12)); }
-  .hist-cta { font-size: 12px; font-weight: 500; color: var(--link); }
-  .current-block { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px; border: 2px solid var(--brand); border-radius: 12px; background: var(--bg); }
-  .current-title { margin: 0 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--link); }
+  .conv { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+  .conv-item { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; border: 1px solid transparent; }
+  /* Apenas se nota cuál abriste, sin recuadro aparte. */
+  .conv-item.aqui { background: rgb(var(--alpha-1)); border-color: rgb(var(--border-weak)); }
+  .conv-item .composer { border: 1px solid rgb(var(--border-container)); border-radius: 10px; padding: 10px 12px; }
   .day, .system { align-self: center; margin: 8px 0; font-size: 12px; color: var(--text-muted); text-align: center; }
   .day { padding: 2px 10px; border-radius: 999px; background: rgb(var(--alpha-1)); }
   .system.ok { color: var(--si); font-weight: 500; }
@@ -482,8 +444,6 @@ const replyReturn = q ? questionHref(q.id) : '/';
   .who { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 500; color: var(--text-muted); }
   .time { display: block; margin-top: 4px; font-size: 11px; color: var(--text-faint); text-align: right; }
   .buyer-msg { align-self: flex-start; background: rgb(var(--slate-4)); border-top-left-radius: 4px; }
-  .buyer-msg.current { outline: 2px solid var(--brand); outline-offset: 0; }
-  .buyer-msg.current .who { color: var(--link); }
   .seller-msg { align-self: flex-end; background: rgb(var(--solid-blue)); border-top-right-radius: 4px; }
   .agent { background: rgb(var(--solid-amber)); color: rgb(var(--amber-12)); }
   .agent .who, .agent .time { color: rgb(var(--amber-12) / 0.75); }
