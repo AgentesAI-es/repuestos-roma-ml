@@ -19,6 +19,8 @@ const pub = q.publication;
 const detailHref = `/preguntas/${q.id}${connectionId ? `?connection=${connectionId}` : ''}`;
 const answered = q.status === 'ANSWERED';
 const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
+// Aprobada o editada en el panel en modo privado: quedó como nota y ML la sigue teniendo sin responder.
+const noPublicada = q.status === 'UNANSWERED' && (agent?.status === 'aprobado' || agent?.status === 'editado');
 // Sin responder en ML y sin el agente de por medio: una persona la responde desde acá.
 const canReply = agentStatus === 'sin_responder' && q.status === 'UNANSWERED' && !!connectionId;
 // Item de ML de la publicación: con él se pide el código del ERP (se completa después de pintar la lista).
@@ -64,7 +66,11 @@ const replyFormId = `responder-${q.id}`;
       <p class="reply"><span class="reply-label">Respuesta publicada</span>{q.answer.text}</p>
     ) : agent ? (
       <p class:list={['reply', 'proposed', agent.status]}>
-        <span class="reply-label">Respuesta del agente ({REVISION_LABEL[agent.status]})</span>{agent.respuestaEnviada ?? agent.respuestaPropuesta}
+        <span class="reply-label">
+          {noPublicada
+            ? `${agent.status === 'editado' ? 'Editada' : 'Aprobada'} por ${agent.revisadoPor ?? 'alguien'} · no publicada en Mercado Libre`
+            : `Respuesta del agente (${REVISION_LABEL[agent.status]})`}
+        </span>{agent.respuestaEnviada ?? agent.respuestaPropuesta}
       </p>
     ) : null}
 
@@ -97,7 +103,7 @@ const replyFormId = `responder-${q.id}`;
   </div>
 
   <div class="side">
-    <AgentBadge status={agentStatus} />
+    <AgentBadge status={noPublicada ? 'sin_responder' : agentStatus} />
     <div class="actions">
       {
         pending && (

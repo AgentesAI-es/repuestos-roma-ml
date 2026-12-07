@@ -95,9 +95,13 @@ describe('pestaña Sin responder unificada', () => {
     expect(enPestana('sin_responder', map, { id: 3, status: 'UNANSWERED' })).toBe(true);
   });
 
-  it('no muestra las aprobadas ni las pendientes que ML ya marca respondidas', () => {
-    expect(enPestana('sin_responder', map, { id: 2, status: 'UNANSWERED' })).toBe(false);
+  it('no muestra las que ML ya marca respondidas, aunque tengan propuesta pendiente', () => {
     expect(enPestana('sin_responder', map, { id: 4, status: 'ANSWERED' })).toBe(false);
+    expect(enPestana('sin_responder', map, { id: 2, status: 'ANSWERED' })).toBe(false);
+  });
+
+  it('muestra las aprobadas que ML sigue teniendo sin responder (aprobadas en modo privado): el número y la lista coinciden', () => {
+    expect(enPestana('sin_responder', map, { id: 2, status: 'UNANSWERED' })).toBe(true);
   });
 
   it('las demás pestañas siguen igual', () => {
