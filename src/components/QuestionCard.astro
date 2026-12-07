@@ -1,7 +1,7 @@
 ---
 import { ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import AgentBadge from './AgentBadge.astro';
-import { REVISION_LABEL } from '../lib/agent-responses';
+import { REVISION_LABEL, horaUltimaRespuesta } from '../lib/agent-responses';
 import { formatDate, formatPrice, timeAgo, ML_STATUS_LABEL } from '../lib/format';
 import type { AgentResponse, AgentStatus, QuestionListItem } from '../lib/types';
 
@@ -12,9 +12,12 @@ interface Props {
   connectionId?: number;
   /** La URL de la lista, para que "Aprobar" vuelva acá. */
   returnTo: string;
+  /** En "Respondidas": el tiempo es el de la última respuesta, no el de la pregunta. */
+  horaDeRespuesta?: boolean;
 }
 
-const { question: q, agentStatus, agent, connectionId, returnTo } = Astro.props;
+const { question: q, agentStatus, agent, connectionId, returnTo, horaDeRespuesta = false } = Astro.props;
+const hora = horaDeRespuesta ? horaUltimaRespuesta(q, agent) : q.date_created;
 const pub = q.publication;
 const detailHref = `/preguntas/${q.id}${connectionId ? `?connection=${connectionId}` : ''}`;
 const answered = q.status === 'ANSWERED';
@@ -36,7 +39,9 @@ const replyFormId = `responder-${q.id}`;
   <div class="body">
     <div class="meta">
       <span class:list={['ml-status', { answered }]}>{ML_STATUS_LABEL[q.status] ?? q.status}</span>
-      <span class="muted" title={formatDate(q.date_created)}>{timeAgo(q.date_created)}</span>
+      <span class="muted" title={`${horaDeRespuesta ? 'Respondida' : 'Preguntada'} el ${formatDate(hora)}`}>
+        {horaDeRespuesta ? `respondida ${timeAgo(hora)}` : timeAgo(hora)}
+      </span>
       {q.from?.nickname && <span class="muted">{q.from.nickname}</span>}
       {itemId && (
         <span class="erp" hidden>

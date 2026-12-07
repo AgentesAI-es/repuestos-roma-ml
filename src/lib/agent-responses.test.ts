@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentStatusOf, enPestana, ordenarParaRevisar, tabDeParametro, type AgentResponseMap } from './agent-responses';
+import { agentStatusOf, enPestana, horaUltimaRespuesta, ordenarParaRevisar, tabDeParametro, type AgentResponseMap } from './agent-responses';
 import { dayToIso } from './format';
 import type { AgentResponse, QuestionListItem } from './types';
 
@@ -121,5 +121,23 @@ describe('pestaña Sin responder unificada', () => {
     expect(tabDeParametro('todas')).toBe('todas');
     expect(tabDeParametro('cualquiera')).toBe(null);
     expect(tabDeParametro(null)).toBe(null);
+  });
+});
+
+describe('horaUltimaRespuesta', () => {
+  const q = (answer: string | null) =>
+    ({ id: 1, date_created: '2026-12-01T10:00:00-03:00', answer: answer ? { text: 'x', status: 'ACTIVE', date_created: answer } : null }) as never;
+  const aprobada = { status: 'aprobado', revisadoEn: '2026-12-03T12:00:00.000Z' } as unknown as AgentResponse;
+
+  it('usa la hora de la respuesta publicada en ML', () => {
+    expect(horaUltimaRespuesta(q('2026-12-02T09:00:00-03:00'), aprobada)).toBe('2026-12-02T09:00:00-03:00');
+  });
+
+  it('sin respuesta en ML, la hora en que se aprobó o editó en el panel', () => {
+    expect(horaUltimaRespuesta(q(null), aprobada)).toBe('2026-12-03T12:00:00.000Z');
+  });
+
+  it('sin ninguna respuesta, la hora de la pregunta', () => {
+    expect(horaUltimaRespuesta(q(null), undefined)).toBe('2026-12-01T10:00:00-03:00');
   });
 });
