@@ -224,6 +224,41 @@ test('ML_RESPUESTA_PUBLICA: timeout y ML la muestra sin responder = sigue incier
   expect(posts()).toBe(1);
 });
 
+test('ML_RESPUESTA_PUBLICA: timeout y ML ya la muestra con este texto = publicada', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  fetchMock = vi
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValueOnce(new DOMException('timed out', 'TimeoutError'))
+    .mockResolvedValueOnce(enML('ANSWERED', 'Sí, le va.'));
+  await expect(responderPregunta(pedido)).resolves.toEqual({ publica: true });
+  expect(posts()).toBe(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: 401 y ML ya la muestra con este texto = publicada (falló la relectura de la integración)', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Sin sesión' }, { status: 401 }), enML('ANSWERED', 'Sí, le va.'));
+  await expect(responderPregunta(pedido)).resolves.toEqual({ publica: true });
+  expect(posts()).toBe(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: 401 y ML la muestra respondida con otro texto = ya respondida (409)', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Sin sesión' }, { status: 401 }), enML('ANSWERED', 'Otra'));
+  await expect(responderPregunta(pedido)).rejects.toMatchObject({ status: 409, code: 'YA_RESPONDIDA' });
+  expect(posts()).toBe(1);
+});
+
+test('ML_RESPUESTA_PUBLICA: 404 y no se puede verificar = resultado incierto', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  chatwoot(Response.json({ error: 'Not found' }, { status: 404 }), Response.json({ error: 'caída' }, { status: 500 }));
+  const err = await responderPregunta(pedido).catch((e) => e);
+  expect(err).toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
+  expect(err.message).toBe(
+    'Mercado Libre/integración respondió 404: Not found. No se sabe si se publicó: verificá en Mercado Libre antes de volver a intentar.',
+  );
+  expect(posts()).toBe(1);
+});
+
 test('ML_RESPUESTA_PUBLICA: timeout y no se puede verificar = resultado incierto, sin reenviar', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
   fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new DOMException('timed out', 'TimeoutError'));

@@ -199,6 +199,17 @@ test('ML_RESPUESTA_PUBLICA: timeout = resultado incierto; no se reenvía y la fi
   expect(fila.status).toBe('pendiente');
 });
 
+test('ML_RESPUESTA_PUBLICA: 504 y ML la muestra sin responder = incierto; la fila vuelve a pendiente y hay un solo POST', async () => {
+  publicar();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ error: 'Gateway Timeout' }, { status: 504 }))
+    .mockResolvedValueOnce(Response.json({ question: { id: Number(fila.questionId), status: 'UNANSWERED', answer: null } }));
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 504, code: 'ML_RESULTADO_INCIERTO' });
+  expect(fila.status).toBe('pendiente');
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
 test('ML_RESPUESTA_PUBLICA: error después de publicar (ML ya la muestra con el texto) = la fila queda resuelta, no vuelve a pendiente', async () => {
   publicar();
   const fetch = vi
