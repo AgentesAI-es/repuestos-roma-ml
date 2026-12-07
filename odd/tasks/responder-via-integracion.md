@@ -13,6 +13,7 @@ Branch: `feat/responder-via-integracion`.
 - **S6** — tldraw (verbatim): "Unificar en revisar con Sin responder" and, next to the list, "• Sin responder • Para revisar"; "Si hay respuesta pendiente de revision saldran [editar] [aprobar]"
 - **S7** — tldraw (verbatim): "Revisar el tiempo \"hace x...\" Deberia basarse en el horario de la pregunta correspondiente"
 - **S8** — tldraw (verbatim): "Separar historial de preguntas de esta publicacion con tal cliente de la pregunta actual" "• Estaria bueno que estas pregutas se puedan seleccionar para revisar/responder en esta misma pantalla"
+- **S8b** — Detail redesign (user, verbatim, 2026-12-07): "No es necesario mostrar el recuadro de pregunta actual , porque puede generar confusion , simplemente necesito ver el historial de preguntas con un slot para poder responder directamente allí . Tienen que estar ordenadas si por fecha , y que directamente se abra el textarea para responder sobre la pregunta. Me explico?" → one chronological list (oldest first) of all this buyer's questions on the publication, current included; no "Pregunta actual" box; every UNANSWERED one has its reply textarea already open inline (pending agent proposal: prefilled + Aprobar).
 - **S9** — Scope (user choice, verbatim): "Todo el tldraw".
 
 ## Tasks
@@ -22,6 +23,7 @@ Branch: `feat/responder-via-integracion`.
 - **T3** — S5 — worker (context backstop) — account totals follow the current filter — commit: 0cd70e2 ✅
 - **T4** — S6 — inline — unify Para revisar + Sin responder, Editar/Aprobar on card — commit: 54ecf68 ✅
 - **T5** — S8 — worker (context backstop) — detail: separate history from current question, select history question to review/answer, Responder composer in the detail — commit: 0908592 ✅ (slice boundary: 419 authored lines in 64d778e..0908592)
+- **T6** — S8b — worker — detail as one chronological list with inline reply slots — commit: 2f9a8e0 ✅
 
 ## Log
 
@@ -44,3 +46,5 @@ Branch: `feat/responder-via-integracion`.
 - **L17** — Integration: production runs PR #6 (40-page cap). PR #7 (open, not merged) caps at offset 1000 → 200 partial, and with from_date always scans desc (reverses for asc), so "Más viejas" with a recent "Desde" gets the exact total; only to_date scans asc. Edge: asc + very old from_date + partial lists the oldest of the 1050 newest (ML limit). Panel "N+" pending until PR #7 is deployed.
 - **L18** — Integration PR #7 (commits 655467c, c77c441) still open. After its deploy re-run: ANSWERED from 2026-06-01 → expect 200, total 1050, total_is_partial true; ANSWERED sort=asc from 2026-11-22 → expect 200, total 1035, partial false, list starting at the oldest since 22/11. Then add "N+" in the panel.
 - **L19** — Integration PR #7 deployed; live: ANSWERED from 2026-06-01 → 200, total 1050, partial true; sort=asc from 2026-11-22 → 200, total 1035, partial false, oldest first (22/11 05:45). User decisions (verbatim choices): review "Abandonarla y pushear (Recomendado)", delivery "Un solo PR", extras "Total N+ cuando es parcial" + "Tests extra del verificador". Independent verify of 6e800b8: R3/R4 resolved, no blockers; review-150dd32da99ff92a abandoned (operator_disposition). Pinned edge cases in 037e65b. N+ in cards and list count (live: card 1.050+, list 1.050+ preguntas). vitest 155 passed / 9 skipped, astro check 0 errors, build OK.
+- **L20** — User screenshot: same question shown twice (history item + "Pregunta actual" box). Request S8b.
+- **L21** — T6 evidence: historial.ts `conversacion` RED (5 failing) → GREEN; vitest 160 passed / 9 skipped, astro check 0 errors, build OK. Browser (local dev): chat-ordered list, no current box, open reply slot focused on the URL question, error flash on the affected item.
