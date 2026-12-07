@@ -1,23 +1,24 @@
 /**
  * Responder a mano una pregunta "Sin responder" desde la bandeja.
  *
- * Las preguntas que el agente no tomó no tienen fila en `respuesta_agente` ni
- * conversación de Chatwoot guardada. Una conversación agrupa varias preguntas
- * (una por comprador y publicación), así que se filtran las conversaciones por
- * `meli_item_id` y en cada una se busca el mensaje ENTRANTE cuyo `source_id` es
- * exactamente `meli_q_<id>`. La respuesta se envía como respuesta a ese mensaje
- * (`in_reply_to`, solo visual) con el prefijo `Responder a <id>:`, que es lo que el
- * conector de ML usa para elegir la pregunta. Si ninguno coincide, no se manda nada: en ML no se deshace.
+ * Con `ML_RESPUESTA_PUBLICA` se publica en ML directamente por la integración
+ * (`answerQuestion`, por `question_id`): no interviene Chatwoot, y no hacen
+ * falta sus tokens. Antes se vuelve a pedir la pregunta a ML para no responder
+ * dos veces una que ya contestaron. Publicar no se deshace ni se reintenta.
  *
- * Buscar y enviar usan `CHATWOOT_ADMIN_TOKEN` (token de usuario): el del bot da
- * 401 en el filtro y al listar mensajes.
- *
- * Como `resolverRevision`: con `ML_RESPUESTA_PUBLICA` sale como mensaje público
- * (ML lo publica); sin ella, como nota privada con quién respondió.
+ * Sin `ML_RESPUESTA_PUBLICA`, queda una nota privada en Chatwoot con quién
+ * respondió. Las preguntas que el agente no tomó no tienen fila en
+ * `respuesta_agente` ni conversación guardada: una conversación agrupa varias
+ * preguntas (una por comprador y publicación), así que se filtran las
+ * conversaciones por `meli_item_id` y en cada una se busca el mensaje ENTRANTE
+ * cuyo `source_id` es exactamente `meli_q_<id>`. La nota se ata a ese mensaje
+ * (`in_reply_to`, solo visual). Si ninguno coincide, no se manda nada. Buscar y
+ * enviar usan `CHATWOOT_ADMIN_TOKEN` (token de usuario): el del bot da 401 en
+ * el filtro y al listar mensajes.
  */
 import { CHATWOOT_ACCOUNT_ID, CHATWOOT_ADMIN_TOKEN, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje, filtrarConversaciones, listarMensajes } from './chatwoot';
-import { HttpError } from './errors';
+import { HttpError, publicarEnML } from './errors';
 import { getQuestionCacheada } from './ml-cache';
 
 /** Páginas del filtro (25 conversaciones cada una) que se revisan antes de rendirse. */
@@ -40,14 +41,15 @@ export async function responderPregunta({ questionId, connectionId, texto, respo
     throw new HttpError(400, 'Mercado Libre acepta hasta 2000 caracteres por respuesta.', 'MUY_LARGA');
   }
   if (!/^\d+$/.test(questionId)) throw new HttpError(400, 'Pregunta inválida.', 'PEDIDO_INVALIDO');
-  if (!CHATWOOT_ADMIN_TOKEN) {
+  // Publicar por la integración no toca Chatwoot: solo la nota privada necesita sus credenciales.
+  if (!ML_RESPUESTA_PUBLICA && !CHATWOOT_ADMIN_TOKEN) {
     throw new HttpError(
       500,
       'Falta CHATWOOT_ADMIN_TOKEN (token de usuario de Chatwoot): sin él no se puede responder desde el panel.',
       'CHATWOOT_SIN_TOKEN_ADMIN',
     );
   }
-  if (!CHATWOOT_ACCOUNT_ID) {
+  if (!ML_RESPUESTA_PUBLICA && !CHATWOOT_ACCOUNT_ID) {
     throw new HttpError(500, 'Falta CHATWOOT_ACCOUNT_ID: sin él no se puede buscar la conversación.', 'CHATWOOT_SIN_CUENTA');
   }
 
@@ -57,8 +59,13 @@ export async function responderPregunta({ questionId, connectionId, texto, respo
     throw new HttpError(409, 'La pregunta ya no está sin responder en Mercado Libre.', 'YA_RESPONDIDA');
   }
 
+  if (ML_RESPUESTA_PUBLICA) {
+    await publicarEnML(connectionId, questionId, limpio);
+    return { publica: true as const };
+  }
+
   const hallada = question.item_id
-    ? await conversacionDePregunta(CHATWOOT_ACCOUNT_ID, question.item_id, questionId, CHATWOOT_ADMIN_TOKEN)
+    ? await conversacionDePregunta(CHATWOOT_ACCOUNT_ID!, question.item_id, questionId, CHATWOOT_ADMIN_TOKEN!)
     : null;
   if (!hallada) {
     throw new HttpError(
@@ -70,19 +77,18 @@ export async function responderPregunta({ questionId, connectionId, texto, respo
   }
 
   const { conversationId, messageId } = hallada;
-  const publica = ML_RESPUESTA_PUBLICA;
   await enviarMensaje({
-    accountId: CHATWOOT_ACCOUNT_ID,
+    accountId: CHATWOOT_ACCOUNT_ID!,
     conversationId,
-    // El conector de ML ignora `in_reply_to`: sin este prefijo publica en la pregunta sin responder
-    // más nueva de la conversación, que puede ser otra. Lo saca antes de publicar.
-    contenido: publica ? `Responder a ${questionId}: ${limpio}` : `✍️ Respuesta de ${respondidoPor} desde el panel (no publicada en Mercado Libre)\n\n${limpio}`,
-    privado: !publica,
-    token: CHATWOOT_ADMIN_TOKEN,
+    contenido: `✍️ Respuesta de ${respondidoPor} desde el panel (no publicada en Mercado Libre)
+
+${limpio}`,
+    privado: true,
+    token: CHATWOOT_ADMIN_TOKEN!,
     // Solo para que Chatwoot la muestre citando la pregunta.
     contentAttributes: { in_reply_to: messageId, in_reply_to_external_id: `meli_q_${questionId}` },
   });
-  return { conversationId, publica };
+  return { conversationId, publica: false as const };
 }
 
 async function conversacionDePregunta(accountId: number, itemId: string, questionId: string, token: string) {

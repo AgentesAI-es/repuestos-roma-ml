@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import { getConnections } from '../lib/ml-api';
+import { dayToIso, formatTotal, rangoDeParametros } from '../lib/format';
 import { ultimoResumen } from '../lib/server/resumen';
 import type { Connection } from '../lib/types';
 
@@ -31,9 +32,19 @@ try {
 }
 const actual = resolveConnectionId(cuentas, connectionId);
 
+// Los totales siguen el rango Desde/Hasta de la URL, con el mismo default (15 días)
+// y "Quitar fechas" que la bandeja: así la página de detalle, que no lleva
+// filtros, muestra los mismos números que la lista a la que se vuelve.
+const rangoUrl = rangoDeParametros(Astro.url.searchParams);
+const rango = { desde: dayToIso(rangoUrl.from), hasta: dayToIso(rangoUrl.to, true) };
+// Query para /api/resumen: `from=` vacío se manda tal cual (sin filtro).
+const resumenQuery = new URLSearchParams({ from: rangoUrl.from, to: rangoUrl.to }).toString();
+
 // Las métricas que ya se conocen salen en el HTML: el esqueleto solo se ve la
 // primera vez (o después de reiniciar el server). El navegador las refresca igual.
-const numero = new Intl.NumberFormat('es-AR');
+/** Si el conteo es una cota inferior ("N+"): solo los de ML pueden serlo. */
+const parcialDe = (r: { sinResponderParcial?: boolean; respondidasParcial?: boolean }, k: string) =>
+  k === 'sinResponder' ? !!r.sinResponderParcial : k === 'respondidas' ? !!r.respondidasParcial : false;
 const METRICAS = [
   { k: 'pendientes', label: 'En revisión', title: 'Respuestas del agente pendientes de revisión' },
   { k: 'sinResponder', label: 'Sin responder', title: 'Sin responder en Mercado Libre' },
@@ -61,12 +72,12 @@ function iniciales(nombre: string) {
     <p id="nav-status" class="sr-only" aria-live="polite"></p>
     {
       accounts && !bare && cuentas.length > 0 && (
-        <nav class="accounts" aria-label="Cuentas de Mercado Libre">
+        <nav class="accounts" data-resumen-query={resumenQuery} aria-label="Cuentas de Mercado Libre">
           <div class="container accounts-inner">
             {cuentas.map((c) => {
               const nombre = connectionName(c);
               const secundario = c.nickname && c.nickname !== nombre ? c.nickname : null;
-              const resumen = ultimoResumen(c.id);
+              const resumen = ultimoResumen(c.id, rango);
               return (
                 <a
                   href={`/?connection=${c.id}`}
@@ -90,7 +101,7 @@ function iniciales(nombre: string) {
                       return (
                         <span class="metric" title={m.title}>
                           <span class:list={['metric-value', { 'is-loading': !resumen }]} data-k={m.k}>
-                            {resumen ? (typeof valor === 'number' ? numero.format(valor) : '—') : ''}
+                            {resumen ? formatTotal(valor, parcialDe(resumen, m.k)) : ''}
                           </span>
                           <span class="metric-label">{m.label}</span>
                         </span>
@@ -219,16 +230,21 @@ function iniciales(nombre: string) {
       // esto solo los actualiza en el lugar, sin esqueleto. Primero la cuenta
       // actual, después el resto en paralelo; y de nuevo cada minuto mientras
       // la pestaña está a la vista.
-      type Resumen = Record<'sinResponder' | 'pendientes' | 'respondidas', number | null>;
+      type Resumen = Record<'sinResponder' | 'pendientes' | 'respondidas', number | null> &
+        Partial<Record<'sinResponderParcial' | 'respondidasParcial', boolean>>;
 
       const REFRESCO_MS = 60_000;
+      const rangoQuery = document.querySelector<HTMLElement>('.accounts')?.dataset.resumenQuery ?? '';
       const tabs = [...document.querySelectorAll<HTMLElement>('.accounts [data-connection]')];
       const numero = new Intl.NumberFormat('es-AR');
 
       function pintar(tab: HTMLElement, resumen: Resumen) {
         tab.querySelectorAll<HTMLElement>('[data-k]').forEach((el) => {
-          const valor = resumen[el.dataset.k as keyof Resumen];
-          el.textContent = typeof valor === 'number' ? numero.format(valor) : '—';
+          const k = el.dataset.k as 'sinResponder' | 'pendientes' | 'respondidas';
+          const valor = resumen[k];
+          // "N+": la integración cortó en el tope de ML y el total es una cota inferior.
+          const parcial = (k === 'sinResponder' && resumen.sinResponderParcial) || (k === 'respondidas' && resumen.respondidasParcial);
+          el.textContent = typeof valor === 'number' ? `${numero.format(valor)}${parcial ? '+' : ''}` : '—';
           el.classList.remove('is-loading');
         });
         tab.classList.toggle('has-pending', (resumen.pendientes ?? 0) > 0);
@@ -237,7 +253,7 @@ function iniciales(nombre: string) {
       async function cargar(tab: HTMLElement) {
         let resumen: Resumen | null = null;
         try {
-          const res = await fetch(`/api/resumen?connection=${tab.dataset.connection}`);
+          const res = await fetch(`/api/resumen?connection=${tab.dataset.connection}&${rangoQuery}`);
           if (res.ok) resumen = (await res.json()) as Resumen;
         } catch {}
         if (resumen) pintar(tab, resumen);

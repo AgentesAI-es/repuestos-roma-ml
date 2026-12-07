@@ -54,19 +54,65 @@ test('CHATWOOT_BOT_TOKEN tiene prioridad sobre el bot_key del contexto', async (
   expect(cuerpoEnviado(espia).headers.api_access_token).toBe('clave-del-env');
 });
 
-test('público solo con ML_RESPUESTA_PUBLICA y sin revisión', async () => {
-  setEnv({ ML_RESPUESTA_PUBLICA: true });
-  let espia = mockChatwoot();
-  const publica = await enviarRespuesta.ejecutar({ payload: { respuesta: 'x', revision: false }, context });
-  expect(cuerpoEnviado(espia).body.private).toBe(false);
-  expect(publica).toMatchObject({ cwMessageId: 46816, enviadoComo: 'respuesta_publica' });
-  espia.mockRestore();
+const respuestaIntegracion = () => Response.json({ ok: true, connection_id: 8 });
 
-  espia = mockChatwoot();
+test('público (ML_RESPUESTA_PUBLICA y sin revisión): publica por la integración con el question_id del contexto, sin Chatwoot', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  const espia = vi.spyOn(globalThis, 'fetch').mockResolvedValue(respuestaIntegracion());
+  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: '  Sí, le va.  ', revision: false }, context });
+  expect(espia).toHaveBeenCalledTimes(1);
+  const [url, init] = espia.mock.calls[0]!;
+  expect(String(url)).toBe('https://ml.example.com/questions/13662962403/answer?connection_id=8');
+  expect(init?.method).toBe('POST');
+  expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-ml');
+  expect(JSON.parse(String(init?.body))).toEqual({ text: 'Sí, le va.' });
+  expect(r).toMatchObject({ cwMessageId: null, registroId: null, registro: null, enviadoComo: 'respuesta_publica', motivo: 'Enviada al comprador.' });
+  expect(registro).not.toHaveBeenCalled();
+});
+
+test('público: no necesita token de Chatwoot (ni env ni bot_key)', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(respuestaIntegracion());
+  const { bot_key, ...sinBot } = context;
+  await expect(enviarRespuesta.ejecutar({ payload: { respuesta: 'x' }, context: sinBot })).resolves.toMatchObject({ enviadoComo: 'respuesta_publica' });
+});
+
+test('público sin question_id válido o sin meli_connection_id: error claro, sin publicar ni caer a Chatwoot', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  const espia = vi.spyOn(globalThis, 'fetch');
+  const sinPregunta = await enviarRespuesta.ejecutar({ payload: { respuesta: 'x' }, context: { ...context, question_id: 'meli_q_' } }).catch((e) => e);
+  expect(sinPregunta).toMatchObject({ status: 422, code: 'SIN_PREGUNTA_ML' });
+  const sinCuenta = await enviarRespuesta.ejecutar({ payload: { respuesta: 'x' }, context: { ...context, meli_connection_id: '' } }).catch((e) => e);
+  expect(sinCuenta).toMatchObject({ status: 422, code: 'SIN_PREGUNTA_ML' });
+  expect(espia).not.toHaveBeenCalled();
+});
+
+test('público: error de la integración sale como HttpError con su mensaje (el agente lo ve) y no reintenta', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  const espia = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: 'La pregunta ya fue respondida' }, { status: 400 }));
+  await expect(enviarRespuesta.ejecutar({ payload: { respuesta: 'x' }, context })).rejects.toMatchObject({
+    status: 502,
+    message: 'Mercado Libre/integración respondió 400: La pregunta ya fue respondida',
+  });
+  expect(espia).toHaveBeenCalledTimes(1);
+});
+
+test('con revisión (aunque ML_RESPUESTA_PUBLICA) va como nota privada a Chatwoot, no a la integración', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true });
   // El LLM a veces manda el booleano como texto.
+  const espia = mockChatwoot();
   const revision = await enviarRespuesta.ejecutar({ payload: { respuesta: 'x', revision: 'true' }, context });
+  expect(cuerpoEnviado(espia).url).toContain('chat.example.com');
   expect(cuerpoEnviado(espia).body.private).toBe(true);
   expect(revision).toMatchObject({ enviadoComo: 'nota_privada' });
+});
+
+test('sin ML_RESPUESTA_PUBLICA sigue siendo nota privada aunque no haya revisión', async () => {
+  const espia = mockChatwoot();
+  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'x', revision: false }, context });
+  expect(espia).toHaveBeenCalledTimes(1);
+  expect(cuerpoEnviado(espia).body.private).toBe(true);
+  expect(r).toMatchObject({ cwMessageId: 46816, enviadoComo: 'nota_privada' });
 });
 
 test('con revisión registra: question_id sin prefijo, publicación y mensaje', async () => {

@@ -10,7 +10,9 @@ import { countQuestions } from '../ml-api';
  *
  * Cada uno falla por separado (queda `null` y la UI muestra "—").
  *
- * Caché en memoria por cuenta, stale-while-revalidate: el último valor bueno
+ * Todos respetan el rango Desde/Hasta de la página (`RangoResumen`).
+ *
+ * Caché en memoria por cuenta y rango, stale-while-revalidate: el último valor bueno
  * no se borra nunca. El Layout lo pinta en el HTML (`ultimoResumen`, sin
  * esperar), así navegar entre pestañas o cuentas no vuelve a mostrar el
  * esqueleto; el navegador después lo pide a `/api/resumen` (`obtenerResumen`),
@@ -21,41 +23,62 @@ export interface Resumen {
   sinResponder: number | null;
   pendientes: number | null;
   respondidas: number | null;
+  /** El total es una cota inferior (la integración cortó en el tope de ML): se muestra "N+". */
+  sinResponderParcial: boolean;
+  respondidasParcial: boolean;
 }
 
 export const RESUMEN_TTL_MS = 60_000;
-const cache = new Map<number, { at: number; value: Resumen }>();
-// Un solo pedido a ML por cuenta a la vez: el refresco de varias pestañas abiertas no se multiplica.
-const enCurso = new Map<number, Promise<Resumen>>();
 
-/** El último resumen bueno de la cuenta, aunque esté vencido. `null` si nunca se cargó. */
-export function ultimoResumen(connection: number): Resumen | null {
-  return cache.get(connection)?.value ?? null;
+/** El rango de fechas de los conteos, en ISO (lo que entiende ML). Vacío = sin filtro. */
+export interface RangoResumen {
+  desde?: string;
+  hasta?: string;
 }
 
-/** Vence el resumen de la cuenta (sigue sirviendo para pintar): el próximo pedido va a ML. */
+/** Clave del rango: dos rangos iguales comparten números, uno distinto nunca. */
+export function claveRango({ desde, hasta }: RangoResumen = {}): string {
+  return `${desde ?? ''}|${hasta ?? ''}`;
+}
+
+const claveCuenta = (connection: number, rango?: RangoResumen) => `${connection}|${claveRango(rango)}`;
+
+// Caché por cuenta Y rango: cada rango tiene sus números.
+const cache = new Map<string, { at: number; value: Resumen }>();
+// Un solo pedido a ML por cuenta y rango a la vez: el refresco de varias pestañas abiertas no se multiplica.
+const enCurso = new Map<string, Promise<Resumen>>();
+
+/** El último resumen bueno de la cuenta en ese rango, aunque esté vencido. `null` si nunca se cargó. */
+export function ultimoResumen(connection: number, rango?: RangoResumen): Resumen | null {
+  return cache.get(claveCuenta(connection, rango))?.value ?? null;
+}
+
+/** Vence los resúmenes de la cuenta, de todos los rangos (siguen sirviendo para pintar): el próximo pedido va a ML. */
 export function invalidarResumen(connection: number) {
-  const hit = cache.get(connection);
-  if (hit) hit.at = 0;
+  for (const [clave, hit] of cache) {
+    if (clave.startsWith(`${connection}|`)) hit.at = 0;
+  }
 }
 
-export async function obtenerResumen(connection: number): Promise<Resumen> {
-  const hit = cache.get(connection);
+export async function obtenerResumen(connection: number, rango: RangoResumen = {}): Promise<Resumen> {
+  const clave = claveCuenta(connection, rango);
+  const hit = cache.get(clave);
   if (hit && Date.now() - hit.at < RESUMEN_TTL_MS) return hit.value;
 
-  let pedido = enCurso.get(connection);
+  let pedido = enCurso.get(clave);
   if (!pedido) {
-    pedido = cargar(connection).finally(() => enCurso.delete(connection));
-    enCurso.set(connection, pedido);
+    pedido = cargar(connection, rango, clave).finally(() => enCurso.delete(clave));
+    enCurso.set(clave, pedido);
   }
   return pedido;
 }
 
-async function cargar(connection: number): Promise<Resumen> {
+async function cargar(connection: number, rango: RangoResumen, clave: string): Promise<Resumen> {
+  const fechas = { from_date: rango.desde, to_date: rango.hasta };
   const [sinResponder, respondidas, pendientes] = await Promise.allSettled([
-    countQuestions(connection, 'UNANSWERED'),
-    countQuestions(connection, 'ANSWERED'),
-    countPending(connection),
+    countQuestions(connection, 'UNANSWERED', fechas),
+    countQuestions(connection, 'ANSWERED', fechas),
+    countPending(connection, { desde: rango.desde, hasta: rango.hasta }),
   ]);
   const valor = <T,>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : null);
   for (const r of [sinResponder, respondidas, pendientes]) {
@@ -64,11 +87,13 @@ async function cargar(connection: number): Promise<Resumen> {
 
   const value: Resumen = {
     connection,
-    sinResponder: valor(sinResponder),
-    respondidas: valor(respondidas),
+    sinResponder: valor(sinResponder)?.total ?? null,
+    respondidas: valor(respondidas)?.total ?? null,
     pendientes: valor(pendientes),
+    sinResponderParcial: valor(sinResponder)?.parcial ?? false,
+    respondidasParcial: valor(respondidas)?.parcial ?? false,
   };
   // No se cachea un resultado con fallas: que el próximo intento reintente.
-  if (value.sinResponder !== null && value.respondidas !== null) cache.set(connection, { at: Date.now(), value });
+  if (value.sinResponder !== null && value.respondidas !== null) cache.set(clave, { at: Date.now(), value });
   return value;
 }

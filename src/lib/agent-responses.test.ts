@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentStatusOf, ordenarParaRevisar, type AgentResponseMap } from './agent-responses';
+import { agentStatusOf, enPestana, ordenarParaRevisar, tabDeParametro, type AgentResponseMap } from './agent-responses';
 import { dayToIso } from './format';
 import type { AgentResponse, QuestionListItem } from './types';
 
@@ -80,5 +80,42 @@ describe('regresiones', () => {
     expect(ordenarParaRevisar(xs, { sort: 'asc' }).map((p) => p.id)).toEqual([2, 4, 1, 3]);
     expect(ordenarParaRevisar(xs, { sort: 'desc', hasta: dayToIso('2026-12-31', true) }).map((p) => p.id)).toEqual([4, 2]);
     expect(xs.map((p) => p.id)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe('pestaña Sin responder unificada', () => {
+  const map: AgentResponseMap = new Map([
+    [1, fila(1, 'pendiente')],
+    [2, fila(2, 'aprobado')],
+    [4, fila(4, 'pendiente')],
+  ]);
+
+  it('muestra las sin responder y las que esperan revisión', () => {
+    expect(enPestana('sin_responder', map, { id: 1, status: 'UNANSWERED' })).toBe(true);
+    expect(enPestana('sin_responder', map, { id: 3, status: 'UNANSWERED' })).toBe(true);
+  });
+
+  it('no muestra las aprobadas ni las pendientes que ML ya marca respondidas', () => {
+    expect(enPestana('sin_responder', map, { id: 2, status: 'UNANSWERED' })).toBe(false);
+    expect(enPestana('sin_responder', map, { id: 4, status: 'ANSWERED' })).toBe(false);
+  });
+
+  it('las demás pestañas siguen igual', () => {
+    expect(enPestana('aprobadas', map, { id: 2, status: 'UNANSWERED' })).toBe(true);
+    expect(enPestana('aprobadas', map, { id: 1, status: 'UNANSWERED' })).toBe(false);
+    expect(enPestana('respondida', map, { id: 2, status: 'UNANSWERED' })).toBe(true);
+    expect(enPestana('respondida', map, { id: 3, status: 'ANSWERED' })).toBe(true);
+    expect(enPestana('respondida', map, { id: 3, status: 'UNANSWERED' })).toBe(false);
+    expect(enPestana('todas', map, { id: 3, status: 'UNANSWERED' })).toBe(true);
+  });
+
+  it('los links viejos a "Para revisar" abren Sin responder', () => {
+    expect(tabDeParametro('pendiente')).toBe('sin_responder');
+    expect(tabDeParametro('sin_responder')).toBe('sin_responder');
+    expect(tabDeParametro('aprobadas')).toBe('aprobadas');
+    expect(tabDeParametro('respondida')).toBe('respondida');
+    expect(tabDeParametro('todas')).toBe('todas');
+    expect(tabDeParametro('cualquiera')).toBe(null);
+    expect(tabDeParametro(null)).toBe(null);
   });
 });

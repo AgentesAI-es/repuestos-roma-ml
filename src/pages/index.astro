@@ -9,13 +9,15 @@ import {
   agentSource,
   agentStatusOf,
   countPending,
+  enPestana,
   getAgentResponses,
-  isAgentStatus,
   listByStatus,
   ordenarParaRevisar,
+  tabDeParametro,
+  type Tab,
 } from '../lib/agent-responses';
-import { dayToIso, daysAgoDay } from '../lib/format';
-import type { AgentResponse, AgentStatus, Connection, QuestionListItem } from '../lib/types';
+import { dayToIso, formatTotal, rangoDeParametros } from '../lib/format';
+import type { AgentResponse, Connection, QuestionListItem } from '../lib/types';
 
 const PAGE_SIZE = 50;
 const params = Astro.url.searchParams;
@@ -24,9 +26,9 @@ const params = Astro.url.searchParams;
  * Las pestañas son el único filtro de estado, ordenadas por cuánta atención
  * piden. Cada una trae sus datos de otra forma:
  *
- *   pendiente      las filas `pendiente` de la tabla de revisión, con el detalle
- *                  de cada pregunta desde ML (todas, no solo las de una página)
- *   sin_responder  UNANSWERED de ML, sin las que ya tienen revisión
+ *   sin_responder  UNANSWERED de ML: las que nadie respondió y las que el agente
+ *                  propuso y esperan revisión (con [Editar] [Aprobar] en la card);
+ *                  sin las ya aprobadas o editadas. Absorbió a "Para revisar".
  *   aprobadas      las filas `aprobado` y `editado` de la tabla de revisión: lo que
  *                  respondió el agente con el visto bueno de una persona
  *   respondida     todas las de ML que estén respondidas en ML, aprobadas o editadas
@@ -35,29 +37,22 @@ const params = Astro.url.searchParams;
  * "Sin responder" y "Respondidas" filtran sobre la página de ML: puede venir
  * alguna menos que 50, pero ninguna queda afuera de la paginación.
  */
-type Tab = AgentStatus | 'aprobadas' | 'todas';
 const TABS: { id: Tab; label: string; hint: string }[] = [
-  { id: 'pendiente', label: 'Para revisar', hint: AGENT_STATUS_META.pendiente.hint },
-  { id: 'sin_responder', label: 'Sin responder', hint: AGENT_STATUS_META.sin_responder.hint },
+  { id: 'sin_responder', label: 'Sin responder', hint: 'Sin responder en Mercado Libre, incluidas las propuestas del agente para revisar' },
   { id: 'aprobadas', label: 'Aprobadas', hint: 'Respuestas del agente aprobadas o editadas por una persona' },
   { id: 'respondida', label: 'Respondidas', hint: AGENT_STATUS_META.respondida.hint },
   { id: 'todas', label: 'Todas', hint: 'Todas las preguntas de la cuenta' },
 ];
 // Las que salen de la tabla de revisión y no de una página de ML.
 const TAB_STATUSES: Partial<Record<Tab, AgentResponse['status'][]>> = {
-  pendiente: ['pendiente'],
   aprobadas: ['aprobado', 'editado'],
 };
-// `agent` es el parámetro viejo: los links guardados siguen andando.
-const tabParam = params.get('tab') ?? params.get('agent');
-const tabElegida: Tab | null =
-  tabParam === 'todas' || tabParam === 'aprobadas' || isAgentStatus(tabParam) ? (tabParam as Tab) : null;
+// `agent` es el parámetro viejo: los links guardados siguen andando (`pendiente` abre "Sin responder").
+const tabElegida = tabDeParametro(params.get('tab') ?? params.get('agent'));
 
 const sort = params.get('sort') === 'asc' ? 'asc' : 'desc';
 // Sin `from` en la URL, los últimos 15 días. `from=` vacío ("Quitar fechas") es sin filtro.
-const DEFAULT_DAYS = 15;
-const from = params.has('from') ? (params.get('from') ?? '') : daysAgoDay(DEFAULT_DAYS);
-const to = params.get('to') ?? '';
+const { from, to } = rangoDeParametros(params);
 const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
 // "Actualizar": lo de ML se pide de nuevo aunque esté en el caché.
 const forzar = params.get('actualizar') === '1';
@@ -65,6 +60,8 @@ const forzar = params.get('actualizar') === '1';
 let connections: Connection[] = [];
 let questions: QuestionListItem[] = [];
 let total = 0;
+// La integración cortó en el tope de ML: `total` es una cota inferior ("N+").
+let totalParcial = false;
 let loaded = false;
 let hidden = 0;
 let failedDetails = 0;
@@ -81,17 +78,12 @@ try {
   connectionId = resolveConnectionId(connections, Number(params.get('connection')));
 
   if (connectionId) {
-    // Sin las que ya se respondieron en ML ni los filtros de fecha: lo que de verdad falta revisar.
-    pendingCount = await countPending(connectionId, { forzar }).catch(() => null);
-    // Sin pestaña elegida, se abre donde hay trabajo: revisar si hay pendientes.
-    // Con 0 (todas respondidas en ML) se abre "Sin responder" y no una lista vacía.
-    if (!tabElegida && pendingCount) tab = 'pendiente';
+    // Sin las que ya se respondieron en ML, y solo las del rango Desde/Hasta (como las cards de cuentas).
+    pendingCount = await countPending(connectionId, { forzar, desde: dayToIso(from), hasta: dayToIso(to, true) }).catch(() => null);
 
     const tableStatuses = TAB_STATUSES[tab];
     if (tableStatuses && agentSource() === 'db') {
-      // countPending ya trajo de nuevo las pendientes: "Actualizar" no las vuelve a pedir.
-      const yaForzadas = tab === 'pendiente' && pendingCount !== null;
-      ({ questions, total, failedDetails } = await loadFromTable(connectionId, tableStatuses, forzar && !yaForzadas));
+      ({ questions, total, failedDetails } = await loadFromTable(connectionId, tableStatuses, forzar));
     } else {
       const data = await listQuestionsCacheada(
         {
@@ -107,6 +99,7 @@ try {
       );
       questions = data.questions;
       total = data.total;
+      totalParcial = data.total_is_partial === true;
     }
     loaded = true;
   }
@@ -119,12 +112,7 @@ try {
 }
 
 const agentMap = await getAgentResponses(questions.map((q) => q.id));
-const visible =
-  tab === 'todas'
-    ? questions
-    : tab === 'aprobadas'
-      ? questions.filter((q) => ['aprobado', 'editado'].includes(agentMap.get(q.id)?.status ?? ''))
-      : questions.filter((q) => agentStatusOf(agentMap, q) === tab);
+const visible = questions.filter((q) => enPestana(tab, agentMap, q));
 hidden = questions.length - visible.length;
 const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 // Si todo entra en una página, el número que se ve es el real (sin las de otra pestaña).
@@ -229,7 +217,9 @@ const returnTo = hrefWith({});
             aria-current={tab === t.id ? 'page' : undefined}
           >
             {t.label}
-            {t.id === 'pendiente' && pendingCount ? <span class="tab-count">{pendingCount}</span> : null}
+            {t.id === 'sin_responder' && pendingCount ? (
+              <span class="tab-count" title={`${pendingCount} para revisar`}>{pendingCount}</span>
+            ) : null}
           </a>
         ))
       }
@@ -274,7 +264,9 @@ const returnTo = hrefWith({});
   {/* La página no scrollea: la lista vive en esta card y scrollea adentro. */}
   <div class="list-card">
   <div class="results-head">
-    <span class="muted">{loaded ? `${shown} ${shown === 1 ? 'pregunta' : 'preguntas'}` : ''}</span>
+    <span class="muted" title={totalParcial ? 'Mercado Libre no deja contar más atrás: hay al menos esta cantidad' : undefined}>
+      {loaded ? `${formatTotal(shown, totalParcial)} ${shown === 1 && !totalParcial ? 'pregunta' : 'preguntas'}` : ''}
+    </span>
     {
       loaded && totalPages > 1 && (
         <nav class="pager" aria-label="Paginación">

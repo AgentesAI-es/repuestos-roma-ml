@@ -10,7 +10,7 @@ import { SESSION_COOKIE, rutaLocal, usuarioDelPedido } from '../../lib/server/pe
  *
  * Un solo form: manda el texto del cuadro de respuesta y la API decide. Si
  * no cambió, queda aprobada; si cambió, editada. Sin texto, se aprueba tal
- * cual. Con `ML_RESPUESTA_PUBLICA` el texto final se publica en Mercado Libre;
+ * cual. Con `ML_RESPUESTA_PUBLICA` el texto final se publica en Mercado Libre por la integración (por question_id);
  * sin ella, queda como nota privada en Chatwoot (ver `resolverRevision`).
  * Vuelve al detalle con `?revision=` (ok) o `?revision_error=` (mensaje),
  * conservando `embed=1` si venía del modal. El "Aprobar" de la card de la

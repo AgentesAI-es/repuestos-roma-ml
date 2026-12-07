@@ -5,8 +5,9 @@ import { responderPregunta } from '../../lib/server/responder';
 
 /**
  * El "Responder" de las cards de "Sin responder": una persona escribe la
- * respuesta y sale por la conversación de Chatwoot de la pregunta (ver
- * `responderPregunta`). Recibe el form (sin JS) y vuelve a la lista (`volver`)
+ * respuesta y, con `ML_RESPUESTA_PUBLICA`, se publica en ML por la integración;
+ * sin ella queda como nota privada en la conversación de Chatwoot de la pregunta
+ * (ver `responderPregunta`). Recibe el form (sin JS) y vuelve a la lista (`volver`)
  * con `?respuesta=publicada|nota` (ok) o `?respuesta_error=` (mensaje) más `respuesta_q=<id>`
  * para reabrir el form con el borrador.
  */

@@ -19,7 +19,7 @@ export type AgentResponseMap = Map<number, AgentResponse>;
 export const AGENT_STATUSES: AgentStatus[] = ['pendiente', 'respondida', 'sin_responder'];
 
 export const AGENT_STATUS_META: Record<AgentStatus, { label: string; hint: string }> = {
-  pendiente: { label: 'Pendiente de revisión', hint: 'El agente propuso una respuesta y espera una decisión' },
+  pendiente: { label: 'Para revisar', hint: 'El agente propuso una respuesta y espera una decisión' },
   respondida: { label: 'Respondida', hint: 'Respuesta aprobada o editada, o ya respondida en Mercado Libre' },
   sin_responder: { label: 'Sin responder', hint: 'Nadie la respondió todavía' },
 };
@@ -44,6 +44,28 @@ export function agentStatusOf(map: AgentResponseMap, question: Pick<Question, 'i
   if (question.status === 'ANSWERED' || response?.status === 'aprobado' || response?.status === 'editado') return 'respondida';
   if (response?.status === 'pendiente') return 'pendiente';
   return 'sin_responder';
+}
+
+/**
+ * Las pestañas de la bandeja. "Sin responder" junta lo que nadie respondió y
+ * lo que el agente propuso y espera revisión (antes "Para revisar").
+ */
+export type Tab = 'sin_responder' | 'aprobadas' | 'respondida' | 'todas';
+
+const TABS_VALIDAS: Tab[] = ['sin_responder', 'aprobadas', 'respondida', 'todas'];
+
+/** La pestaña pedida en la URL; `pendiente` (la vieja "Para revisar") abre "Sin responder". */
+export function tabDeParametro(valor: string | null | undefined): Tab | null {
+  if (valor === 'pendiente') return 'sin_responder';
+  return (TABS_VALIDAS as (string | null | undefined)[]).includes(valor) ? (valor as Tab) : null;
+}
+
+/** Si una pregunta va en esa pestaña, según ML y la fila del agente. */
+export function enPestana(tab: Tab, map: AgentResponseMap, question: Pick<Question, 'id' | 'status'>): boolean {
+  if (tab === 'todas') return true;
+  if (tab === 'aprobadas') return ['aprobado', 'editado'].includes(map.get(question.id)?.status ?? '');
+  const estado = agentStatusOf(map, question);
+  return tab === 'respondida' ? estado === 'respondida' : estado !== 'respondida';
 }
 
 /** Milisegundos de una fecha ISO; NaN si no hay o no se entiende. */
@@ -110,18 +132,29 @@ export async function getAgentResponses(questionIds: number[]): Promise<AgentRes
 /**
  * Cuántas respuestas pendientes de revisión tiene una cuenta de ML, sin las que
  * ML ya marca respondidas (alguien contestó directo en ML: no hay nada que
- * revisar). Es lo que muestra "Para revisar", sin importar los filtros de fecha.
+ * revisar). Es lo que muestra "Para revisar". Con `desde`/`hasta` (ISO) cuenta
+ * solo las preguntas cuya fecha cae en ese rango (como la lista); si no se
+ * conoce la fecha de una (ML falló) no se la puede ubicar y queda afuera.
+ * Sin rango, cuenta todas.
  * Mira el detalle de cada una en el caché de ML (el mismo que usa la pestaña);
  * si ML falla para una, se cuenta igual. `null` si no hay base (la UI muestra
  * "—", no un cero falso). Tira si la base falla.
  */
-export async function countPending(connectionId: number, opciones?: { forzar?: boolean }): Promise<number | null> {
+export async function countPending(
+  connectionId: number,
+  opciones?: { forzar?: boolean; desde?: string; hasta?: string },
+): Promise<number | null> {
   if (agentSource() === 'none') return null;
   const filas = await listByStatus(connectionId, ['pendiente']);
   const estados = await Promise.allSettled(
     filas.map((f) => getQuestionCacheada(f.questionId!, connectionId, opciones)),
   );
-  return estados.filter((e) => e.status === 'rejected' || e.value.question.status !== 'ANSWERED').length;
+  const { desde, hasta } = opciones ?? {};
+  if (!desde && !hasta) return estados.filter((e) => e.status === 'rejected' || e.value.question.status !== 'ANSWERED').length;
+  return ordenarParaRevisar(
+    estados.flatMap((e) => (e.status === 'fulfilled' ? [e.value.question] : [])),
+    { sort: 'desc', desde, hasta, sinRespondidas: true },
+  ).length;
 }
 
 /**
