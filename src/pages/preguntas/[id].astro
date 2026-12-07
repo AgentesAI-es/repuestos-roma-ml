@@ -5,7 +5,8 @@ import SidePanel from '../../components/SidePanel.astro';
 import { getArticuloDePublicacion, type ResultadoArticulo } from '../../lib/server/articulo-api';
 import { ApiError, getBuyerHistory, getConnections, getQuestion } from '../../lib/ml-api';
 import { connectionName } from '../../lib/accounts';
-import { agentStatusOf, getAgentResponses, type AgentResponseMap } from '../../lib/agent-responses';
+import { AGENT_STATUS_META, agentStatusOf, getAgentResponses, type AgentResponseMap } from '../../lib/agent-responses';
+import { marcarHistorial } from '../../lib/historial';
 import { formatDate } from '../../lib/format';
 import { ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import type { Question, QuestionDetailResponse } from '../../lib/types';
@@ -51,6 +52,10 @@ const history = historyResult.status === 'fulfilled' ? historyResult.value : nul
 if (historyResult.status === 'rejected') console.error('[pregunta] historial', historyResult.reason);
 const agentMap: AgentResponseMap = agentResult.status === 'fulfilled' ? agentResult.value : new Map();
 const agent = q ? agentMap.get(q.id) : undefined;
+// Estado del agente de cada pregunta del historial (para saber cuáles se pueden resolver).
+const historyAgentMap: AgentResponseMap = history?.length ? await getAgentResponses(history.map((h) => h.id)) : new Map();
+const historyItems = marcarHistorial(history ?? [], historyAgentMap);
+const historyPending = historyItems.filter((h) => h.accionable).length;
 const agentStatus = q ? agentStatusOf(agentMap, q) : 'sin_responder';
 const account =
   connectionsResult.status === 'fulfilled'
@@ -62,14 +67,25 @@ const revisionOk = Astro.url.searchParams.get('revision');
 // Con ML_RESPUESTA_PUBLICA, aprobar o editar publica en Mercado Libre (ver resolverRevision).
 const publica = ML_RESPUESTA_PUBLICA;
 const revisionError = Astro.url.searchParams.get('revision_error');
+// Resultado de responder (vuelve de /api/responder).
+const respuestaOk = Astro.url.searchParams.get('respuesta');
+const respuestaError = Astro.url.searchParams.get('respuesta_error');
+// Responder desde acá: ML la tiene sin responder y no hay propuesta del agente.
+const canReply = !!q && !!connection && q.status === 'UNANSWERED' && agentStatus === 'sin_responder';
 
 const backHref = connection ? `/?connection=${connection}` : '/';
 const fullHref = `/preguntas/${id}${connection ? `?connection=${connection}` : ''}`;
 
-/** "23/09/26" para separar la conversación por día. */
-const dayOf = (iso: string | null | undefined) => (iso ? formatDate(iso).split(',')[0] : '');
-const hourOf = (iso: string | null | undefined) => (iso ? formatDate(iso).split(', ')[1] ?? '' : '');
-const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_created));
+/** Otra pregunta en esta misma pantalla, conservando cuenta y modo modal. */
+const questionHref = (qid: number) => {
+  const params = new URLSearchParams();
+  if (connection) params.set('connection', String(connection));
+  if (embed) params.set('embed', '1');
+  const qs = params.toString();
+  return `/preguntas/${qid}${qs ? `?${qs}` : ''}`;
+};
+// Vuelve a esta misma pregunta, con cuenta y modo modal.
+const replyReturn = q ? questionHref(q.id) : '/';
 ---
 
 <Layout title={q ? `Pregunta ${q.id}` : 'Pregunta'} connectionId={connection} accounts={false} fill bare={embed}>
@@ -112,32 +128,47 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
           </details>
 
           <div class="messages" id="messages">
-            {history === null && <p class="system">No se pudo cargar el historial del comprador en esta publicación.</p>}
-            {history?.length === 0 && <p class="system">Es la primera pregunta de este comprador en esta publicación.</p>}
+            <section class="history" aria-label="Historial con este cliente">
+              {history === null ? (
+                <p class="system">No se pudo cargar el historial del comprador en esta publicación.</p>
+              ) : history.length === 0 ? (
+                <p class="system">Es la primera pregunta de este comprador en esta publicación.</p>
+              ) : (
+                <details class="history-box" open={historyPending > 0}>
+                  <summary>
+                    Historial con este cliente en esta publicación ({history.length})
+                    {historyPending > 0 && <span class="history-pending">{historyPending} por resolver</span>}
+                  </summary>
+                  <ol class="history-list">
+                    {historyItems.map(({ question: h, estado, accionable }) => (
+                      <li class:list={['hist-item', { accionable }]}>
+                        <span class="hist-date muted">{formatDate(h.date_created)}</span>
+                        <p>{h.text}</p>
+                        {h.answer?.text && (
+                          <div class="hist-a">
+                            <span class="who">Respuesta del vendedor</span>
+                            <p>{h.answer.text}</p>
+                          </div>
+                        )}
+                        {accionable && (
+                          <a class="hist-open" href={questionHref(h.id)}>
+                            <span class={`hist-state ${estado}`}>{AGENT_STATUS_META[estado].label}</span>
+                            <span class="hist-cta">{estado === 'pendiente' ? 'Revisar' : 'Responder'} →</span>
+                          </a>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
+            </section>
 
-            {(history ?? []).map((h, i) => (
-              <>
-                {days[i] !== days[i - 1] && <p class="day">{days[i]}</p>}
-                <div class="msg buyer-msg">
-                  <p>{h.text}</p>
-                  <span class="time">{hourOf(h.date_created)}</span>
-                </div>
-                {h.answer?.text && (
-                  <div class="msg seller-msg">
-                    <span class="who">Vendedor</span>
-                    <p>{h.answer.text}</p>
-                    <span class="time">{hourOf(h.answer.date_created)}</span>
-                  </div>
-                )}
-              </>
-            ))}
-
-            {days.at(-1) !== days.at(-2) && <p class="day">{days.at(-1)}</p>}
-            <div class="msg buyer-msg current">
-              <span class="who">Pregunta actual</span>
-              <p>{q.text}</p>
-              <span class="time">{hourOf(q.date_created)}</span>
-            </div>
+            <section class="current-block" aria-label="Pregunta actual">
+              <p class="current-title">Pregunta actual · #{q.id}</p>
+              <div class="msg buyer-msg current">
+                <p>{q.text}</p>
+                <span class="time">{formatDate(q.date_created)}</span>
+              </div>
 
             {q.answer?.text && (
               <div class="msg seller-msg">
@@ -173,6 +204,12 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
               </div>
             )}
 
+            {respuestaOk && (
+              <p class="system ok" role="status">
+                {respuestaOk === 'publicada' ? 'Respuesta publicada en Mercado Libre.' : 'Respuesta enviada. Quedó una nota privada en Chats Manager.'}
+              </p>
+            )}
+
             {revisionOk && (
               <p class="system ok" role="status">
                 {publica
@@ -184,6 +221,7 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
                     : 'Respuesta aprobada.'}
               </p>
             )}
+            </section>
           </div>
 
           {agentStatus === 'pendiente' && agent?.status === 'pendiente' && (
@@ -207,6 +245,24 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
               </div>
             </form>
           )}
+          {canReply && (
+            <form method="post" action="/api/responder" class="composer reply-form" id="responder-form" data-publica={publica ? '1' : undefined}>
+              {respuestaError && (
+                <p class="composer-error" role="alert"><strong>No se pudo enviar.</strong> {respuestaError}</p>
+              )}
+              <input type="hidden" name="question_id" value={q.id} />
+              <input type="hidden" name="connection" value={connection} />
+              <input type="hidden" name="volver" value={replyReturn} />
+              <label class="composer-label" for="respuesta-nueva">Responder a esta pregunta</label>
+              <textarea id="respuesta-nueva" name="respuesta" class="textarea" rows="3" maxlength="2000" required placeholder="Escribí la respuesta para el comprador…"></textarea>
+              <div class="composer-foot">
+                <span class="muted composer-hint">
+                  {publica ? 'Se publica en Mercado Libre y no se puede deshacer.' : 'Queda como nota privada en Chats Manager (ML_RESPUESTA_PUBLICA desactivado).'}
+                </span>
+                <button class="btn btn-primary" type="submit" data-loading="Enviando…">Enviar</button>
+              </div>
+            </form>
+          )}
         </section>
 
         <aside class="card side">
@@ -223,7 +279,8 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
   if (window.parent !== window) {
     const avisar = (type: string) => window.parent.postMessage({ type }, location.origin);
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => avisar('detalle:cerrar')));
-    if (new URLSearchParams(location.search).get('revision')) avisar('detalle:cambio');
+    const params = new URLSearchParams(location.search);
+    if (params.get('revision') || params.get('respuesta')) avisar('detalle:cambio');
   }
 
   // Pestañas del panel lateral (Publicación ML / Artículo): clic y flechas.
@@ -253,9 +310,53 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
   const messages = document.getElementById('messages');
   if (messages) messages.scrollTop = messages.scrollHeight;
 
+  // Responder una pregunta sin propuesta: igual que la card de la bandeja. Publicar en ML no se
+  // deshace (se confirma) y el borrador se guarda en el navegador por si el envío falla.
+  const replyForm = document.querySelector<HTMLFormElement>('form.reply-form');
+  if (replyForm) {
+    const id = replyForm.querySelector<HTMLInputElement>('input[name="question_id"]')?.value ?? '';
+    const clave = `responder:${id}`;
+    const area = replyForm.querySelector('textarea');
+    replyForm.addEventListener(
+      'submit',
+      (event) => {
+        if (replyForm.dataset.publica === '1' && !confirm('La respuesta se publica en Mercado Libre y no se puede deshacer. ¿Enviar?')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      },
+      true,
+    );
+    replyForm.addEventListener('submit', (event) => {
+      if (event.defaultPrevented || !area) return;
+      try {
+        sessionStorage.setItem(clave, area.value);
+      } catch {
+        // sessionStorage no disponible: se envía igual, sin borrador.
+      }
+    });
+    try {
+      const params = new URLSearchParams(location.search);
+      if (params.has('respuesta_error') && params.get('respuesta_q') === id) {
+        const borrador = sessionStorage.getItem(clave);
+        if (area && borrador != null) area.value = borrador;
+        area?.focus();
+      }
+    } catch {
+      // sessionStorage no disponible: nada que restaurar.
+    }
+  }
+  try {
+    if (new URLSearchParams(location.search).has('respuesta')) {
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith('responder:')) sessionStorage.removeItem(k);
+    }
+  } catch {
+    // nada que limpiar
+  }
+
   // El botón dice lo que va a pasar: sin cambios se aprueba; con cambios, se
   // envía editada (la API decide igual, esto es solo el texto).
-  const form = document.querySelector<HTMLFormElement>('form.composer');
+  const form = document.querySelector<HTMLFormElement>('form.composer:not(.reply-form)');
   const textarea = form?.querySelector('textarea');
   const submit = form?.querySelector<HTMLButtonElement>('[data-submit]');
   const hint = form?.querySelector<HTMLElement>('[data-hint]');
@@ -345,6 +446,22 @@ const days = [...(history ?? []), ...(q ? [q] : [])].map((m) => dayOf(m.date_cre
   }
   /* Con pocos mensajes, la conversación va pegada abajo (como un chat y como el esqueleto del modal). */
   .messages > :first-child { margin-top: auto; }
+  .history { display: flex; flex-direction: column; }
+  .history-box { border: 1px dashed rgb(var(--border-container)); border-radius: 10px; background: var(--surface); }
+  .history-box > summary { cursor: pointer; padding: 8px 12px; font-size: 13px; font-weight: 500; color: var(--text-muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .history-pending { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: rgb(var(--solid-amber)); color: rgb(var(--amber-12)); }
+  .history-list { list-style: none; margin: 0; padding: 0 12px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .hist-item { padding: 8px 10px; border-radius: 8px; background: rgb(var(--alpha-1)); font-size: 13px; opacity: 0.85; }
+  .hist-item.accionable { opacity: 1; border: 1px solid rgb(var(--border-container)); }
+  .hist-item p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .hist-date { font-size: 11px; }
+  .hist-a { margin-top: 6px; padding-left: 8px; border-left: 2px solid rgb(var(--border-container)); color: var(--text-muted); }
+  .hist-open { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: rgb(var(--alpha-2)); text-decoration: none !important; }
+  .hist-state { font-size: 12px; font-weight: 500; color: var(--text-muted); }
+  .hist-state.pendiente { color: rgb(var(--amber-12)); }
+  .hist-cta { font-size: 12px; font-weight: 500; color: var(--link); }
+  .current-block { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px; border: 2px solid var(--brand); border-radius: 12px; background: var(--bg); }
+  .current-title { margin: 0 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--link); }
   .day, .system { align-self: center; margin: 8px 0; font-size: 12px; color: var(--text-muted); text-align: center; }
   .day { padding: 2px 10px; border-radius: 999px; background: rgb(var(--alpha-1)); }
   .system.ok { color: var(--si); font-weight: 500; }
