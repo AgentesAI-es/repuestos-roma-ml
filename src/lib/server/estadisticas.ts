@@ -1,6 +1,6 @@
 /**
  * Las consultas de la página de estadísticas sobre `respuesta_agente`: solo las
- * filas `aprobado` y `editado` de una cuenta, por `revisado_en`. Las respuestas
+ * filas `aprobado` y `editado` de una o varias cuentas, por `revisado_en`. Las respuestas
  * que se dieron directo en ML no pasan por esta tabla y no cuentan.
  */
 import { db } from './db';
@@ -15,12 +15,13 @@ export interface EstadisticasRevision {
 }
 
 export async function estadisticasDeRevision(
-  meliConnectionId: number,
+  meliConnectionIds: number[],
   { desde, hasta }: { desde?: Date; hasta?: Date },
 ): Promise<EstadisticasRevision> {
+  if (meliConnectionIds.length === 0) return { dias: [], tiempoPromedioMs: null, tiempoMedianoMs: null };
   const sql = await db();
   const where = sql`
-    WHERE meli_connection_id = ${meliConnectionId}
+    WHERE meli_connection_id IN ${sql(meliConnectionIds)}
       AND status IN ('aprobado', 'editado')
       AND revisado_en IS NOT NULL
       ${desde ? sql`AND revisado_en >= ${desde}` : sql``}
@@ -39,5 +40,6 @@ export async function estadisticasDeRevision(
         (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM revisado_en - creado_en)) * 1000)::float8 AS mediana
       FROM respuesta_agente ${where}`,
   ]);
+  // Con varias cuentas, promedio y mediana salen de todas las filas juntas, no de promediar por cuenta.
   return { dias, tiempoPromedioMs: tiempos.promedio, tiempoMedianoMs: tiempos.mediana };
 }
