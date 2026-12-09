@@ -49,6 +49,9 @@ try {
   error = err instanceof Error ? err.message : String(err);
 }
 
+// Solo con datos de verdad: con error, sin base o sin cuenta no hay cards ni gráfico
+// (un 0 o "No hay respuestas" haría pasar una falla por un rango vacío).
+const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const pct = resumen.pctEditadas == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(resumen.pctEditadas)} %`;
 const bandejaHref = `/?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`;
@@ -83,6 +86,7 @@ const CARDS = [
   {sinBase && (
     <div class="alert alert-info">Sin base de revisión configurada (<code>DATABASE_URL</code>): no hay estadísticas.</div>
   )}
+  {!error && !connectionId && <div class="alert alert-info">No hay cuentas de Mercado Libre conectadas.</div>}
 
   <form method="get" class="controls">
     {connections.length > 1 && (
@@ -106,6 +110,8 @@ const CARDS = [
     <button type="submit" class="sr-only">Filtrar</button>
   </form>
 
+  {cargado && (
+  <>
   <section class="cards" aria-label="Totales del rango">
     {CARDS.map((c) => (
       <div class:list={['card', 'stat', c.clase]} title={c.title}>
@@ -126,6 +132,8 @@ const CARDS = [
       <p class="muted empty">No hay respuestas revisadas en este rango.</p>
     )}
   </section>
+  </>
+  )}
   <p class="muted note">
     Cuenta las respuestas que propuso el agente y revisó una persona en el panel, por día de revisión (hora de Argentina). Lo que se responde directo en Mercado Libre no aparece.
   </p>

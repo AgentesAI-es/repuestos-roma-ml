@@ -15,11 +15,13 @@ Branch: `feat/estadisticas`.
 
 ## Tasks
 
-- **T1** — S2-S5, S7 — inline — aggregate query on `respuesta_agente` + pure shaping (fill missing days, totals, % edited, review time), unit + DB integration tests — Risk: none — commit: pending
-- **T2** — S1, S6, S7 — inline — `/estadisticas` page with Chart.js stacked bars, cards, filters, nav link, README — Risk: item 5 (new runtime dependency `chart.js`) — commit: pending
+- **T1** — S2-S5, S7 — inline — aggregate query on `respuesta_agente` + pure shaping (fill missing days, totals, % edited, review time), unit + DB integration tests — Risk: none — commit: 9850985 ✅
+- **T2** — S1, S6, S7 — inline — `/estadisticas` page with Chart.js stacked bars, cards, filters, nav link, README — Risk: item 5 (new runtime dependency `chart.js`) — commit: ff14f0a ✅ (slice: 475 authored lines in 9850985..ff14f0a, over ~400)
 
 ## Log
 
 - **L1** — User request: "Bien lo que me gustaria es ver de forma gráfica la cantidad de respuestas por dias, cuantas se editaron y cuantas se aprobaron directamente, etc. Para eso pensaba que creando una ruta statistics o algo asi , y utilizar alguna libreria de graficos no ?"
 - **L2** — User choices: metrics "Respuestas por día: aprobadas vs editadas", "Totales y % editadas del rango", "Pendientes actuales", "Tiempo de revisión"; library "Chart.js (recomendado)".
+- **L4** — Evidence: vitest 192/192 with TEST_DATABASE_URL (13 DB tests not skipped), astro check 0/0, build OK; built server with mock ML + seeded Postgres rendered cards 37/27/10/27 %/2 pending/1 h 15 min matching the DB, empty range shows "No hay respuestas revisadas en este rango.", chart screenshot OK with no console errors. Assess: high (item 5), review due + independent verifier.
 - **L3** — Known limit (told to the user): the table only holds answers the agent proposed and a person reviewed in the panel; answers given directly in ML are not counted.
+- **L5** — Independent verify: S1-S7 met, no blockers (chart.js 4.6.3 + @kurkle/color only lockfile additions; client chunk 171 KB raw / 58.5 KB gzip, only on /estadisticas). Native review of 9850985..ff14f0a (risk, readability, reliability): approved, lineage review-64b91a7baeec9714, authority burned. Advisory R3-001 (failed query showed zero totals + "No hay respuestas") fixed in a follow-up commit: cards/chart render only when data loaded; checked against a down database (only the error alert) and a healthy one.
