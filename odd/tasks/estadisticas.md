@@ -18,7 +18,7 @@ Branch: `feat/estadisticas`.
 
 - **T1** — S2-S5, S7 — inline — aggregate query on `respuesta_agente` + pure shaping (fill missing days, totals, % edited, review time), unit + DB integration tests — Risk: none — commit: 9850985 ✅
 - **T2** — S1, S6, S7 — inline — `/estadisticas` page with Chart.js stacked bars, cards, filters, nav link, README — Risk: item 5 (new runtime dependency `chart.js`) — commit: ff14f0a ✅ (slice: 475 authored lines in 9850985..ff14f0a, over ~400)
-- **T3** — S8 — worker (context backstop) — "Todas las cuentas" option: query over a list of accounts, page selector, pending summed, tests, README — Risk: none — commit: c6780ee ✅
+- **T3** — S8 — worker (context backstop) — "Todas las cuentas" option: query over a list of accounts, page selector, pending summed, tests, README — Risk: none — commit: 530b532 ✅
 
 ## Log
 
