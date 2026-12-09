@@ -22,6 +22,8 @@ const { from, to } = rangoDeParametros(params);
 
 let connections: Connection[] = [];
 let connectionId: number | undefined;
+// `?connection=todas`: suma todas las cuentas conectadas (solo con más de una).
+let todas = false;
 let dias: RevisionesDia[] = [];
 let tiempoPromedioMs: number | null = null;
 let tiempoMedianoMs: number | null = null;
@@ -31,15 +33,20 @@ const sinBase = !dbConfigurada();
 
 try {
   connections = (await getConnections()).connections;
-  connectionId = resolveConnectionId(connections, Number(params.get('connection')));
+  todas = params.get('connection') === 'todas' && connections.length > 1;
+  connectionId = resolveConnectionId(connections, todas ? undefined : Number(params.get('connection')));
   if (connectionId && !sinBase) {
-    const [stats, pend] = await Promise.all([
-      estadisticasDeRevision(connectionId, {
+    const ids = todas ? connections.map((c) => c.id) : [connectionId];
+    const [stats, pends] = await Promise.all([
+      estadisticasDeRevision(ids, {
         desde: from ? new Date(dayToIso(from)!) : undefined,
         hasta: to ? new Date(dayToIso(to, true)!) : undefined,
       }),
-      countPending(connectionId).catch(() => null),
+      Promise.all(ids.map((id) => countPending(id).catch(() => null))),
     ]);
+    // Una cuenta que falla no tira la card: se suman las que respondieron; si ninguna, "—".
+    const ok = pends.filter((n): n is number => n !== null);
+    const pend = ok.length > 0 ? ok.reduce((a, b) => a + b, 0) : null;
     dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) });
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
     pendientes = pend;
@@ -54,8 +61,8 @@ try {
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const pct = resumen.pctEditadas == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(resumen.pctEditadas)} %`;
-const bandejaHref = `/?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`;
-const quitarFechasHref = `?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
+const bandejaHref = `/?${new URLSearchParams({ ...(connectionId && !todas ? { connection: String(connectionId) } : {}), from, to })}`;
+const quitarFechasHref = `?${new URLSearchParams({ ...(todas ? { connection: 'todas' } : connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
 
 const CARDS = [
   { label: 'Revisadas', valor: formatTotal(resumen.total), title: 'Respuestas del agente aprobadas o editadas en el rango' },
@@ -72,7 +79,7 @@ const CARDS = [
 ];
 ---
 
-<Layout title="Estadísticas" connectionId={connectionId} accounts={false}>
+<Layout title="Estadísticas" connectionId={todas ? undefined : connectionId} accounts={false}>
   <div class="head">
     <h1>Estadísticas de revisión</h1>
     <a href={bandejaHref} class="btn btn-sm btn-ghost">← Bandeja</a>
@@ -93,7 +100,8 @@ const CARDS = [
       <label>
         <span>Cuenta</span>
         <select name="connection" class="select select-sm select-bordered">
-          {connections.map((c) => <option value={c.id} selected={c.id === connectionId}>{connectionName(c)}</option>)}
+          <option value="todas" selected={todas}>Todas las cuentas</option>
+          {connections.map((c) => <option value={c.id} selected={!todas && c.id === connectionId}>{connectionName(c)}</option>)}
         </select>
       </label>
     )}

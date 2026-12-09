@@ -164,7 +164,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     });
 
     test('por día de revisión en hora AR, aprobadas y editadas, solo de la cuenta', async () => {
-      const r = await estadisticasDeRevision(CUENTA, {});
+      const r = await estadisticasDeRevision([CUENTA], {});
       expect(r.dias).toEqual([
         { dia: '2026-03-01', aprobadas: 1, editadas: 1 },
         { dia: '2026-03-02', aprobadas: 1, editadas: 0 },
@@ -173,13 +173,13 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     });
 
     test('tiempo de revisión: promedio y mediana de creado → revisado', async () => {
-      const r = await estadisticasDeRevision(CUENTA, {});
+      const r = await estadisticasDeRevision([CUENTA], {});
       expect(r.tiempoPromedioMs).toBe(4 * 3_600_000); // (1 + 3 + 2 + 10) / 4 h
       expect(r.tiempoMedianoMs).toBe(2.5 * 3_600_000);
     });
 
     test('el rango Desde/Hasta filtra por revisado_en', async () => {
-      const r = await estadisticasDeRevision(CUENTA, {
+      const r = await estadisticasDeRevision([CUENTA], {
         desde: new Date('2026-03-02T00:00:00-03:00'),
         hasta: new Date('2026-03-05T23:59:59.999-03:00'),
       });
@@ -188,8 +188,23 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     });
 
     test('sin revisiones en el rango: sin días y tiempos null', async () => {
-      const r = await estadisticasDeRevision(CUENTA, { desde: new Date('2027-01-01T00:00:00Z') });
+      const r = await estadisticasDeRevision([CUENTA], { desde: new Date('2027-01-01T00:00:00Z') });
       expect(r).toEqual({ dias: [], tiempoPromedioMs: null, tiempoMedianoMs: null });
+    });
+
+    test('varias cuentas juntas: conteos por día sumados y tiempos sobre todas las filas', async () => {
+      const r = await estadisticasDeRevision([CUENTA, CUENTA + 1], {});
+      expect(r.dias).toEqual([
+        { dia: '2026-03-01', aprobadas: 1, editadas: 2 },
+        { dia: '2026-03-02', aprobadas: 1, editadas: 0 },
+        { dia: '2026-03-10', aprobadas: 1, editadas: 0 },
+      ]);
+      expect(r.tiempoPromedioMs).toBeCloseTo(3.4 * 3_600_000, 0); // (1 + 3 + 2 + 10 + 1) / 5 h
+      expect(r.tiempoMedianoMs).toBe(2 * 3_600_000); // no el promedio de las medianas por cuenta
+    });
+
+    test('lista de cuentas vacía: sin consultar, sin días y tiempos null', async () => {
+      expect(await estadisticasDeRevision([], {})).toEqual({ dias: [], tiempoPromedioMs: null, tiempoMedianoMs: null });
     });
   });
 });

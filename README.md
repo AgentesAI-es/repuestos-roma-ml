@@ -223,7 +223,7 @@ El detalle de la pregunta es una conversación: las preguntas anteriores del com
 
 Desde la bandeja, **Estadísticas** abre un gráfico de barras apiladas (Chart.js, cargado solo en esa página) con las respuestas del agente revisadas por día: **aprobadas directo** (`aprobado`) y **editadas** (`editado`). El día es el de `revisado_en` en hora de Argentina; los días sin revisiones aparecen en 0. Arriba, cards con el total revisado, aprobadas, editadas, % editadas, **pendientes ahora** (el mismo conteo que "En revisión", sin rango) y el **tiempo de revisión** (mediana y promedio de `creado_en` → `revisado_en`).
 
-Usa la cuenta (`?connection=`) y el mismo rango Desde/Hasta que la bandeja (15 días por defecto, "Quitar fechas" = todo), aplicado a la fecha de revisión. Sale solo de `respuesta_agente`: lo que se respondió directo en Mercado Libre no cuenta. Sin `DATABASE_URL` la página lo avisa y no muestra datos.
+Usa la cuenta (`?connection=`); con más de una conectada, el selector ofrece **Todas las cuentas** (`?connection=todas`), que suma cards, gráfico y pendientes de todas (el tiempo de revisión se calcula sobre las respuestas juntas; no entran las cuentas ya desconectadas). Sin parámetro sigue la cuenta por defecto. Usa el mismo rango Desde/Hasta que la bandeja (15 días por defecto, "Quitar fechas" = todo), aplicado a la fecha de revisión. Sale solo de `respuesta_agente`: lo que se respondió directo en Mercado Libre no cuenta. Sin `DATABASE_URL` la página lo avisa y no muestra datos.
 
 ## MCP de respuestas revisadas (`/mcp`)
 
