@@ -20,6 +20,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@tailwindcss/vite": "^4.3.3",
     "astro": "^7.3.4",
+    "chart.js": "^4.6.3",
     "daisyui": "^5.7.46",
     "postgres": "^3.4.9",
     "tailwindcss": "^4.3.3"

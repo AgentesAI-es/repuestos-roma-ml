@@ -248,6 +248,9 @@ const returnTo = hrefWith({});
       <a href={hrefWith({ actualizar: 1 })} class="btn btn-sm btn-outline refresh" data-loading="Actualizando…" aria-label="Actualizar preguntas">
         <span aria-hidden="true">↻</span><span class="refresh-label">Actualizar</span>
       </a>
+      <a href={`/estadisticas?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`} class="btn btn-sm btn-outline" title="Respuestas del agente aprobadas y editadas por día">
+        Estadísticas
+      </a>
     </form>
   </div>
 

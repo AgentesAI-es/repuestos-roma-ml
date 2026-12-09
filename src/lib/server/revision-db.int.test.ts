@@ -13,6 +13,7 @@ vi.mock('astro:env/server', () => import('../../../test/env'));
 const { db } = await import('./db');
 const repo = await import('./revision-db');
 const { registrarEnvio } = await import('./revision');
+const { estadisticasDeRevision } = await import('./estadisticas');
 
 const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): NuevoEnvio => ({
   questionId,
@@ -137,5 +138,58 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
 
   test('filaPorId con un id que no es uuid: null, sin error de la base', async () => {
     expect(await repo.filaPorId('no-es-uuid')).toBeNull();
+  });
+
+  // Acá adentro y no en otro archivo: vitest corre los archivos en paralelo y el
+  // beforeAll de arriba borra toda la tabla.
+  describe('estadísticas de revisión', () => {
+    const CUENTA = 91;
+
+    async function revisada(questionId: string, cuenta: number, status: 'aprobado' | 'editado', creada: string, revisadaEn: string) {
+      const { id } = await registrarEnvio(envio(questionId, { meliConnectionId: cuenta }));
+      const sql = await db();
+      await sql`UPDATE respuesta_agente SET creado_en = ${new Date(creada)} WHERE id = ${id}`;
+      await repo.tomarPendiente(id, { status, texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date(revisadaEn) });
+    }
+
+    beforeAll(async () => {
+      // 2026-03-01 21:30 en Argentina es 2026-03-02 00:30 UTC: cuenta para el 1 (hora AR).
+      await revisada('9001', CUENTA, 'aprobado', '2026-03-01T23:30:00Z', '2026-03-02T00:30:00Z'); // 1 h
+      await revisada('9002', CUENTA, 'editado', '2026-03-01T12:00:00Z', '2026-03-01T15:00:00Z'); // 3 h
+      await revisada('9003', CUENTA, 'aprobado', '2026-03-02T12:00:00Z', '2026-03-02T14:00:00Z'); // 2 h
+      await revisada('9004', CUENTA, 'aprobado', '2026-03-10T12:00:00Z', '2026-03-10T22:00:00Z'); // 10 h
+      // Otra cuenta y una pendiente: no cuentan.
+      await revisada('9005', CUENTA + 1, 'editado', '2026-03-01T12:00:00Z', '2026-03-01T13:00:00Z');
+      await registrarEnvio(envio('9006', { meliConnectionId: CUENTA }));
+    });
+
+    test('por día de revisión en hora AR, aprobadas y editadas, solo de la cuenta', async () => {
+      const r = await estadisticasDeRevision(CUENTA, {});
+      expect(r.dias).toEqual([
+        { dia: '2026-03-01', aprobadas: 1, editadas: 1 },
+        { dia: '2026-03-02', aprobadas: 1, editadas: 0 },
+        { dia: '2026-03-10', aprobadas: 1, editadas: 0 },
+      ]);
+    });
+
+    test('tiempo de revisión: promedio y mediana de creado → revisado', async () => {
+      const r = await estadisticasDeRevision(CUENTA, {});
+      expect(r.tiempoPromedioMs).toBe(4 * 3_600_000); // (1 + 3 + 2 + 10) / 4 h
+      expect(r.tiempoMedianoMs).toBe(2.5 * 3_600_000);
+    });
+
+    test('el rango Desde/Hasta filtra por revisado_en', async () => {
+      const r = await estadisticasDeRevision(CUENTA, {
+        desde: new Date('2026-03-02T00:00:00-03:00'),
+        hasta: new Date('2026-03-05T23:59:59.999-03:00'),
+      });
+      expect(r.dias).toEqual([{ dia: '2026-03-02', aprobadas: 1, editadas: 0 }]);
+      expect(r.tiempoPromedioMs).toBe(2 * 3_600_000);
+    });
+
+    test('sin revisiones en el rango: sin días y tiempos null', async () => {
+      const r = await estadisticasDeRevision(CUENTA, { desde: new Date('2027-01-01T00:00:00Z') });
+      expect(r).toEqual({ dias: [], tiempoPromedioMs: null, tiempoMedianoMs: null });
+    });
   });
 });

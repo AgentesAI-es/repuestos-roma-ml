@@ -219,6 +219,12 @@ En la bandeja, toda la card es el link al detalle: con un clic se abre en un mod
 
 El detalle de la pregunta es una conversación: las preguntas anteriores del comprador en esa publicación (API de ML con `item_id` + `buyer_id`), la actual y sus respuestas, en una card del alto de la pantalla donde solo scrollea el chat. Si la respuesta del agente está pendiente, abajo hay un cuadro de respuesta cargado con la propuesta. Aprobar o editar (`POST /api/revision`) registra la decisión con el nombre del agente de Chatwoot (o el usuario del Basic Auth si se entró directo). **Con `ML_RESPUESTA_PUBLICA=true` publica el texto final en Mercado Libre** por la integración (`POST /questions/{id}/answer`) usando el `question_id` y la cuenta guardados en la fila, así responde a esa pregunta y no a la última de la conversación; no pasa por Chatwoot. Si la fila no tiene `question_id` o `meli_connection_id`, se rechaza (422) antes de tocarla. Sin ella, no publica nada. Es un solo form que manda el texto del cuadro, y **el servidor decide el estado**: si no cambió, `aprobado`; si cambió, `editado`. Sin publicar (`ML_RESPUESTA_PUBLICA` apagado), en los dos casos deja solo una nota privada en Chatwoot con el texto final, y ahí hace falta `CHATWOOT_BOT_TOKEN`; publicando no hace falta. El orden importa: primero se toma la fila (UPDATE condicionado a `pendiente`, así dos personas a la vez no se pisan) y después va la publicación o la nota; si fallan, la fila vuelve a `pendiente`. Si la base falla, el panel sigue funcionando y muestra las preguntas sin datos del agente.
 
+## Estadísticas (`/estadisticas`)
+
+Desde la bandeja, **Estadísticas** abre un gráfico de barras apiladas (Chart.js, cargado solo en esa página) con las respuestas del agente revisadas por día: **aprobadas directo** (`aprobado`) y **editadas** (`editado`). El día es el de `revisado_en` en hora de Argentina; los días sin revisiones aparecen en 0. Arriba, cards con el total revisado, aprobadas, editadas, % editadas, **pendientes ahora** (el mismo conteo que "En revisión", sin rango) y el **tiempo de revisión** (mediana y promedio de `creado_en` → `revisado_en`).
+
+Usa la cuenta (`?connection=`) y el mismo rango Desde/Hasta que la bandeja (15 días por defecto, "Quitar fechas" = todo), aplicado a la fecha de revisión. Sale solo de `respuesta_agente`: lo que se respondió directo en Mercado Libre no cuenta. Sin `DATABASE_URL` la página lo avisa y no muestra datos.
+
 ## MCP de respuestas revisadas (`/mcp`)
 
 Servidor MCP remoto (Streamable HTTP, sin sesión) con las respuestas del agente que una persona **aprobó o editó**, junto con el texto de la pregunta y el título de la publicación (pedidos a ML con caché). Sirve para mejorar al agente que responde: las **editadas** (`editada: true`) muestran qué corrigió una persona. Las `pendiente` nunca se exponen.
@@ -297,5 +303,6 @@ src/
   components/PublicationPanel.astro   datos de la publicación (costado del detalle; franja en celular)
   pages/index.astro        listado: pestañas por estado (revisar / sin responder / respondidas / todas) + fechas y orden
   pages/preguntas/[id].astro  detalle: pregunta, respuesta del agente, publicación
+  pages/estadisticas.astro gráfico de revisadas por día (+ lib/estadisticas.ts, lib/server/estadisticas.ts)
   pages/health.ts          healthcheck
 ```

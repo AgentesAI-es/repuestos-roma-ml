@@ -1,0 +1,215 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { connectionName, resolveConnectionId } from '../lib/accounts';
+import { countPending } from '../lib/agent-responses';
+import { completarDias, formatDuracion, resumir, type RevisionesDia } from '../lib/estadisticas';
+import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
+import { getConnections } from '../lib/ml-api';
+import { dbConfigurada } from '../lib/server/db';
+import { estadisticasDeRevision } from '../lib/server/estadisticas';
+import type { Connection } from '../lib/types';
+
+/**
+ * Las respuestas del agente que revisó una persona, por día: aprobadas tal cual
+ * o editadas antes de enviarse. Sale de la tabla de revisión (`respuesta_agente`),
+ * así que no incluye lo que se respondió directo en Mercado Libre.
+ *
+ * Mismo rango Desde/Hasta que la bandeja (default 15 días, "Quitar fechas" = sin
+ * filtro), sobre la fecha de revisión. "Pendientes" es lo de ahora, sin rango.
+ */
+const params = Astro.url.searchParams;
+const { from, to } = rangoDeParametros(params);
+
+let connections: Connection[] = [];
+let connectionId: number | undefined;
+let dias: RevisionesDia[] = [];
+let tiempoPromedioMs: number | null = null;
+let tiempoMedianoMs: number | null = null;
+let pendientes: number | null = null;
+let error: string | null = null;
+const sinBase = !dbConfigurada();
+
+try {
+  connections = (await getConnections()).connections;
+  connectionId = resolveConnectionId(connections, Number(params.get('connection')));
+  if (connectionId && !sinBase) {
+    const [stats, pend] = await Promise.all([
+      estadisticasDeRevision(connectionId, {
+        desde: from ? new Date(dayToIso(from)!) : undefined,
+        hasta: to ? new Date(dayToIso(to, true)!) : undefined,
+      }),
+      countPending(connectionId).catch(() => null),
+    ]);
+    dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) });
+    ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
+    pendientes = pend;
+  }
+} catch (err) {
+  console.error('[estadisticas]', err);
+  error = err instanceof Error ? err.message : String(err);
+}
+
+// Solo con datos de verdad: con error, sin base o sin cuenta no hay cards ni gráfico
+// (un 0 o "No hay respuestas" haría pasar una falla por un rango vacío).
+const cargado = !error && !sinBase && connectionId !== undefined;
+const resumen = resumir(dias);
+const pct = resumen.pctEditadas == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(resumen.pctEditadas)} %`;
+const bandejaHref = `/?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`;
+const quitarFechasHref = `?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
+
+const CARDS = [
+  { label: 'Revisadas', valor: formatTotal(resumen.total), title: 'Respuestas del agente aprobadas o editadas en el rango' },
+  { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
+  { label: 'Editadas', valor: formatTotal(resumen.editadas), title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
+  { label: '% editadas', valor: pct, title: 'Del total revisado, cuántas hubo que corregir' },
+  { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
+  {
+    label: 'Tiempo de revisión',
+    valor: formatDuracion(tiempoMedianoMs),
+    detalle: tiempoPromedioMs == null ? null : `promedio ${formatDuracion(tiempoPromedioMs)}`,
+    title: 'Mediana desde que el agente propone hasta que una persona aprueba o edita',
+  },
+];
+---
+
+<Layout title="Estadísticas" connectionId={connectionId} accounts={false}>
+  <div class="head">
+    <h1>Estadísticas de revisión</h1>
+    <a href={bandejaHref} class="btn btn-sm btn-ghost">← Bandeja</a>
+  </div>
+
+  {error && (
+    <div class="alert alert-error" role="alert">
+      <strong>No se pudieron cargar las estadísticas.</strong> {error}
+    </div>
+  )}
+  {sinBase && (
+    <div class="alert alert-info">Sin base de revisión configurada (<code>DATABASE_URL</code>): no hay estadísticas.</div>
+  )}
+  {!error && !connectionId && <div class="alert alert-info">No hay cuentas de Mercado Libre conectadas.</div>}
+
+  <form method="get" class="controls">
+    {connections.length > 1 && (
+      <label>
+        <span>Cuenta</span>
+        <select name="connection" class="select select-sm select-bordered">
+          {connections.map((c) => <option value={c.id} selected={c.id === connectionId}>{connectionName(c)}</option>)}
+        </select>
+      </label>
+    )}
+    {connections.length === 1 && <input type="hidden" name="connection" value={connectionId} />}
+    <label>
+      <span>Desde</span>
+      <input type="date" name="from" value={from} class="input input-sm input-bordered" />
+    </label>
+    <label>
+      <span>Hasta</span>
+      <input type="date" name="to" value={to} class="input input-sm input-bordered" />
+    </label>
+    {(from || to) && <a href={quitarFechasHref} class="btn btn-sm btn-ghost">Quitar fechas</a>}
+    <button type="submit" class="sr-only">Filtrar</button>
+  </form>
+
+  {cargado && (
+  <>
+  <section class="cards" aria-label="Totales del rango">
+    {CARDS.map((c) => (
+      <div class:list={['card', 'stat', c.clase]} title={c.title}>
+        <span class="stat-label">{c.label}</span>
+        <span class="stat-value">{c.valor}</span>
+        {c.detalle && <span class="stat-detail muted">{c.detalle}</span>}
+      </div>
+    ))}
+  </section>
+
+  <section class="card chart" aria-label="Respuestas revisadas por día">
+    <h2>Respuestas por día</h2>
+    {resumen.total > 0 ? (
+      <div class="chart-box">
+        <canvas id="por-dia" data-dias={JSON.stringify(dias)} role="img" aria-label={`Respuestas revisadas por día: ${resumen.aprobadas} aprobadas directo y ${resumen.editadas} editadas`}></canvas>
+      </div>
+    ) : (
+      <p class="muted empty">No hay respuestas revisadas en este rango.</p>
+    )}
+  </section>
+  </>
+  )}
+  <p class="muted note">
+    Cuenta las respuestas que propuso el agente y revisó una persona en el panel, por día de revisión (hora de Argentina). Lo que se responde directo en Mercado Libre no aparece.
+  </p>
+</Layout>
+
+<script>
+  import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, Tooltip } from 'chart.js';
+  import type { RevisionesDia } from '../lib/estadisticas';
+
+  Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
+
+  document.querySelectorAll<HTMLSelectElement | HTMLInputElement>('form.controls select, form.controls input[type="date"]').forEach((el) =>
+    el.addEventListener('change', () => el.form?.requestSubmit()),
+  );
+
+  const canvas = document.querySelector<HTMLCanvasElement>('#por-dia');
+  if (canvas) {
+    const dias = JSON.parse(canvas.dataset.dias ?? '[]') as RevisionesDia[];
+    const css = getComputedStyle(document.documentElement);
+    const color = (v: string) => css.getPropertyValue(v).trim();
+    const fecha = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+    Chart.defaults.color = color('--text-muted');
+    Chart.defaults.borderColor = color('--border');
+    new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: dias.map((d) => fecha(d.dia)),
+        datasets: [
+          { label: 'Aprobadas directo', data: dias.map((d) => d.aprobadas), backgroundColor: color('--si'), borderRadius: 3 },
+          { label: 'Editadas', data: dias.map((d) => d.editadas), backgroundColor: color('--revision'), borderRadius: 3 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+        },
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              title: (items) => {
+                const d = dias[items[0].dataIndex];
+                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.aprobadas + d.editadas} revisadas`;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+</script>
+
+<style>
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 12px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+  .alert { margin-bottom: 12px; }
+
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .controls label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+  .controls input[type='date'] { width: 9.5rem; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; }
+  .stat-label { font-size: 13px; color: var(--text-muted); }
+  .stat-value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat-detail { font-size: 12px; }
+  .stat.aprobadas .stat-value { color: var(--si); }
+  .stat.editadas .stat-value { color: var(--revision); }
+
+  .chart { padding: 16px; }
+  .chart-box { position: relative; height: 340px; }
+  .empty { margin: 24px 0; text-align: center; }
+  .note { font-size: 12px; margin: 10px 0 24px; }
+</style>
