@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { completarDias, formatDuracion, resumir } from './estadisticas';
+import { completarDias, formatDuracion, pendientesPorDia, resumir } from './estadisticas';
 
-const dia = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
+const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
+const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
 
 describe('completarDias', () => {
   test('los días sin revisiones entre Desde y Hasta quedan en 0, en orden', () => {
-    const filas = [dia('2026-03-02', 3, 1), dia('2026-03-04', 0, 2)];
+    const filas = [rev('2026-03-02', 3, 1), rev('2026-03-04', 0, 2)];
     expect(completarDias(filas, { desde: '2026-03-01', hasta: '2026-03-05', hoy: '2026-03-20' })).toEqual([
       dia('2026-03-01'),
       dia('2026-03-02', 3, 1),
@@ -21,7 +22,7 @@ describe('completarDias', () => {
   });
 
   test('sin Desde ("Quitar fechas") arranca en el primer día con revisiones', () => {
-    const r = completarDias([dia('2026-02-27', 1)], { desde: '', hasta: '', hoy: '2026-03-01' });
+    const r = completarDias([rev('2026-02-27', 1)], { desde: '', hasta: '', hoy: '2026-03-01' });
     expect(r).toEqual([dia('2026-02-27', 1), dia('2026-02-28'), dia('2026-03-01')]);
   });
 
@@ -65,5 +66,51 @@ describe('formatDuracion', () => {
     [3 * 86_400_000, '3 d'],
   ])('%s ms → %s', (ms, texto) => {
     expect(formatDuracion(ms)).toBe(texto);
+  });
+});
+
+describe('pendientesPorDia', () => {
+  const sinRango = { desde: '', hasta: '' };
+
+  test('el día es el AR de creado_en: 01:30 UTC cae al día anterior, 03:00 UTC ya es el siguiente', () => {
+    expect(pendientesPorDia(['2026-03-02T01:30:00.000Z', '2026-03-02T02:59:59.999Z', '2026-03-02T03:00:00.000Z'], sinRango)).toEqual([
+      { dia: '2026-03-01', pendientes: 2 },
+      { dia: '2026-03-02', pendientes: 1 },
+    ]);
+  });
+
+  test('filtra por Desde y Hasta sobre el día AR, ambos inclusive', () => {
+    const f = ['2026-03-01T15:00:00Z', '2026-03-02T15:00:00Z', '2026-03-03T15:00:00Z', '2026-03-04T15:00:00Z'];
+    expect(pendientesPorDia(f, { desde: '2026-03-02', hasta: '2026-03-03' }).map((d) => d.dia)).toEqual(['2026-03-02', '2026-03-03']);
+    expect(pendientesPorDia(f, { desde: '2026-03-03', hasta: '' }).map((d) => d.dia)).toEqual(['2026-03-03', '2026-03-04']);
+  });
+
+  test('ignora fechas ilegibles y ordena', () => {
+    expect(pendientesPorDia(['2026-03-05T15:00:00Z', 'x', '2026-03-01T15:00:00Z'], sinRango).map((d) => d.dia)).toEqual(['2026-03-01', '2026-03-05']);
+  });
+});
+
+describe('pendientes en completarDias y resumir', () => {
+  test('se juntan con los días revisados', () => {
+    const r = completarDias([rev('2026-03-02', 3, 1)], { desde: '2026-03-01', hasta: '2026-03-03', hoy: '2026-03-20' }, [
+      { dia: '2026-03-02', pendientes: 2 },
+      { dia: '2026-03-03', pendientes: 1 },
+    ]);
+    expect(r).toEqual([dia('2026-03-01'), dia('2026-03-02', 3, 1, 2), dia('2026-03-03', 0, 0, 1)]);
+  });
+
+  test('sin Desde arranca en el día más temprano, aunque sea de una pendiente', () => {
+    const r = completarDias([rev('2026-03-02', 1)], { desde: '', hasta: '', hoy: '2026-03-03' }, [{ dia: '2026-02-28', pendientes: 1 }]);
+    expect(r.map((d) => d.dia)).toEqual(['2026-02-28', '2026-03-01', '2026-03-02', '2026-03-03']);
+    expect(r[0]).toEqual(dia('2026-02-28', 0, 0, 1));
+  });
+
+  test('sin Desde, solo pendientes: arranca en la primera', () => {
+    const r = completarDias([], { desde: '', hasta: '', hoy: '2026-03-02' }, [{ dia: '2026-03-01', pendientes: 4 }]);
+    expect(r).toEqual([dia('2026-03-01', 0, 0, 4), dia('2026-03-02')]);
+  });
+
+  test('resumir deja las pendientes afuera', () => {
+    expect(resumir([dia('2026-03-01', 3, 1, 9)])).toEqual({ total: 4, aprobadas: 3, editadas: 1, pctEditadas: 25 });
   });
 });

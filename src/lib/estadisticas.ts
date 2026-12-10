@@ -11,7 +11,12 @@ export interface RevisionesDia {
   aprobadas: number;
   /** Corregidas por una persona antes de enviarse. */
   editadas: number;
+  /** Propuestas sin revisar, puestas en el día en que el agente las propuso. */
+  pendientes: number;
 }
+
+/** Lo que sale de la base por día de revisión: todavía sin pendientes. */
+export type DiaRevisado = Omit<RevisionesDia, 'pendientes'>;
 
 export interface ResumenRevisiones {
   total: number;
@@ -25,28 +30,52 @@ const DIA_MS = 86_400_000;
 const aFecha = (dia: string) => Date.UTC(+dia.slice(0, 4), +dia.slice(5, 7) - 1, +dia.slice(8, 10));
 const aDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+const MS_AR = 3 * 3_600_000;
+
 /**
- * Un elemento por día, de Desde a Hasta, con los días sin revisiones en 0: el
+ * Cuántas propuestas pendientes hay por día AR (UTC-3 fijo, como `dayToIso`) de
+ * `creado_en`, solo las que caen entre Desde y Hasta ("YYYY-MM-DD", vacío = sin límite).
+ * Ordenado por día; las fechas ilegibles se ignoran.
+ */
+export function pendientesPorDia(creadoEn: string[], rango: { desde: string; hasta: string }): { dia: string; pendientes: number }[] {
+  const porDia = new Map<string, number>();
+  for (const iso of creadoEn) {
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) continue;
+    const dia = aDia(t - MS_AR);
+    if ((rango.desde && dia < rango.desde) || (rango.hasta && dia > rango.hasta)) continue;
+    porDia.set(dia, (porDia.get(dia) ?? 0) + 1);
+  }
+  return [...porDia].map(([dia, pendientes]) => ({ dia, pendientes })).sort((x, y) => (x.dia < y.dia ? -1 : 1));
+}
+
+/**
+ * Un elemento por día, de Desde a Hasta, con los días sin datos en 0: el
  * gráfico muestra los huecos en vez de pegar días distintos. Sin Hasta llega
- * hasta `hoy`; sin Desde ("Quitar fechas") arranca en el primer día con datos.
+ * hasta `hoy`; sin Desde ("Quitar fechas") arranca en el primer día con datos,
+ * revisados o pendientes.
  */
 export function completarDias(
-  filas: RevisionesDia[],
+  filas: DiaRevisado[],
   rango: { desde: string; hasta: string; hoy: string },
+  pendientes: { dia: string; pendientes: number }[] = [],
 ): RevisionesDia[] {
-  const inicio = rango.desde || filas[0]?.dia;
+  const inicio = rango.desde || [filas[0]?.dia, pendientes[0]?.dia].filter((d): d is string => !!d).sort()[0];
   if (!inicio) return [];
   const fin = rango.hasta || rango.hoy;
   const porDia = new Map(filas.map((f) => [f.dia, f]));
+  const pendDia = new Map(pendientes.map((p) => [p.dia, p.pendientes]));
   const dias: RevisionesDia[] = [];
   for (let t = aFecha(inicio); t <= aFecha(fin); t += DIA_MS) {
     const dia = aDia(t);
-    dias.push(porDia.get(dia) ?? { dia, aprobadas: 0, editadas: 0 });
+    const r = porDia.get(dia);
+    dias.push({ dia, aprobadas: r?.aprobadas ?? 0, editadas: r?.editadas ?? 0, pendientes: pendDia.get(dia) ?? 0 });
   }
   return dias;
 }
 
-export function resumir(dias: RevisionesDia[]): ResumenRevisiones {
+/** Totales de lo revisado: las pendientes no cuentan. */
+export function resumir(dias: DiaRevisado[]): ResumenRevisiones {
   const aprobadas = dias.reduce((n, d) => n + d.aprobadas, 0);
   const editadas = dias.reduce((n, d) => n + d.editadas, 0);
   const total = aprobadas + editadas;

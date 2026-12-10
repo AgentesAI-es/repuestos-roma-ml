@@ -1,8 +1,8 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
-import { countPending } from '../lib/agent-responses';
-import { completarDias, formatDuracion, resumir, type RevisionesDia } from '../lib/estadisticas';
+import { pendingRows } from '../lib/agent-responses';
+import { completarDias, formatDuracion, pendientesPorDia, resumir, type RevisionesDia } from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
@@ -15,7 +15,9 @@ import type { Connection } from '../lib/types';
  * así que no incluye lo que se respondió directo en Mercado Libre.
  *
  * Mismo rango Desde/Hasta que la bandeja (default 15 días, "Quitar fechas" = sin
- * filtro), sobre la fecha de revisión. "Pendientes" es lo de ahora, sin rango.
+ * filtro), sobre la fecha de revisión. La tarjeta "Pendientes ahora" es lo de ahora, sin
+ * rango; la serie gris "Pendientes" del gráfico son esas mismas propuestas, en el día
+ * en que se propusieron (`creado_en`) y dentro del rango.
  */
 const params = Astro.url.searchParams;
 const { from, to } = rangoDeParametros(params);
@@ -42,12 +44,13 @@ try {
         desde: from ? new Date(dayToIso(from)!) : undefined,
         hasta: to ? new Date(dayToIso(to, true)!) : undefined,
       }),
-      Promise.all(ids.map((id) => countPending(id).catch(() => null))),
+      Promise.all(ids.map((id) => pendingRows(id).catch(() => null))),
     ]);
     // Una cuenta que falla no tira la card: se suman las que respondieron; si ninguna, "—".
-    const ok = pends.filter((n): n is number => n !== null);
-    const pend = ok.length > 0 ? ok.reduce((a, b) => a + b, 0) : null;
-    dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) });
+    const ok = pends.filter((r) => r !== null);
+    const pend = ok.length > 0 ? ok.reduce((n, r) => n + r.length, 0) : null;
+    const propuestas = ok.flatMap((r) => r.map((f) => f.creadoEn));
+    dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) }, pendientesPorDia(propuestas, { desde: from, hasta: to }));
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
     pendientes = pend;
   }
@@ -60,6 +63,7 @@ try {
 // (un 0 o "No hay respuestas" haría pasar una falla por un rango vacío).
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
+const totalPendientes = dias.reduce((n, d) => n + d.pendientes, 0);
 const pct = resumen.pctEditadas == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(resumen.pctEditadas)} %`;
 const bandejaHref = `/?${new URLSearchParams({ ...(connectionId && !todas ? { connection: String(connectionId) } : {}), from, to })}`;
 const quitarFechasHref = `?${new URLSearchParams({ ...(todas ? { connection: 'todas' } : connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
@@ -132,18 +136,18 @@ const CARDS = [
 
   <section class="card chart" aria-label="Respuestas revisadas por día">
     <h2>Respuestas por día</h2>
-    {resumen.total > 0 ? (
+    {resumen.total > 0 || totalPendientes > 0 ? (
       <div class="chart-box">
-        <canvas id="por-dia" data-dias={JSON.stringify(dias)} role="img" aria-label={`Respuestas revisadas por día: ${resumen.aprobadas} aprobadas directo y ${resumen.editadas} editadas`}></canvas>
+        <canvas id="por-dia" data-dias={JSON.stringify(dias)} role="img" aria-label={`Respuestas por día: ${resumen.aprobadas} aprobadas directo, ${resumen.editadas} editadas y ${totalPendientes} pendientes de revisión`}></canvas>
       </div>
     ) : (
-      <p class="muted empty">No hay respuestas revisadas en este rango.</p>
+      <p class="muted empty">No hay respuestas revisadas ni pendientes en este rango.</p>
     )}
   </section>
   </>
   )}
   <p class="muted note">
-    Cuenta las respuestas que propuso el agente y revisó una persona en el panel, por día de revisión (hora de Argentina). Lo que se responde directo en Mercado Libre no aparece.
+    Cuenta las respuestas que propuso el agente y revisó una persona en el panel, por día de revisión (hora de Argentina). Las pendientes (gris) van en el día en que el agente las propuso y no incluyen las que ya se respondieron en Mercado Libre. Lo que se responde directo en Mercado Libre no aparece.
   </p>
 </Layout>
 
@@ -172,6 +176,7 @@ const CARDS = [
         datasets: [
           { label: 'Aprobadas directo', data: dias.map((d) => d.aprobadas), backgroundColor: color('--si'), borderRadius: 3 },
           { label: 'Editadas', data: dias.map((d) => d.editadas), backgroundColor: color('--revision'), borderRadius: 3 },
+          { label: 'Pendientes', data: dias.map((d) => d.pendientes), backgroundColor: color('--sin'), borderRadius: 3 },
         ],
       },
       options: {
@@ -188,7 +193,7 @@ const CARDS = [
             callbacks: {
               title: (items) => {
                 const d = dias[items[0].dataIndex];
-                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.aprobadas + d.editadas} revisadas`;
+                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.aprobadas + d.editadas} revisadas · ${d.pendientes} pendientes`;
               },
             },
           },
