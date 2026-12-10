@@ -4,11 +4,11 @@
  * que se dieron directo en ML no pasan por esta tabla y no cuentan.
  */
 import { db } from './db';
-import type { RevisionesDia } from '../estadisticas';
+import type { DiaRevisado } from '../estadisticas';
 
 export interface EstadisticasRevision {
   /** Solo los días con revisiones, en orden; `completarDias` rellena el resto. */
-  dias: RevisionesDia[];
+  dias: DiaRevisado[];
   /** Desde que el agente propuso (`creado_en`) hasta que una persona aprobó o editó. null sin revisiones. */
   tiempoPromedioMs: number | null;
   tiempoMedianoMs: number | null;
@@ -28,7 +28,7 @@ export async function estadisticasDeRevision(
       ${hasta ? sql`AND revisado_en <= ${hasta}` : sql``}`;
   // El día en hora AR (UTC-3 fijo, como `dayToIso`): una revisión de las 22 h no cae al día siguiente.
   const [dias, [tiempos]] = await Promise.all([
-    sql<RevisionesDia[]>`
+    sql<DiaRevisado[]>`
       SELECT to_char(revisado_en AT TIME ZONE 'UTC' - interval '3 hours', 'YYYY-MM-DD') AS dia,
         count(*) FILTER (WHERE status = 'aprobado')::int AS aprobadas,
         count(*) FILTER (WHERE status = 'editado')::int AS editadas

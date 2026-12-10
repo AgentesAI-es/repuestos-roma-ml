@@ -144,6 +144,21 @@ export async function getAgentResponses(questionIds: number[]): Promise<AgentRes
 }
 
 /**
+ * Las filas pendientes de una cuenta que ML no marca respondidas: las que cuenta
+ * `countPending` sin rango (si ML falla para una, se incluye). `null` sin base.
+ * El gráfico de estadísticas las usa por su `creadoEn`. Tira si la base falla.
+ */
+export async function pendingRows(connectionId: number, opciones?: { forzar?: boolean }): Promise<AgentResponse[] | null> {
+  if (agentSource() === 'none') return null;
+  const filas = await listByStatus(connectionId, ['pendiente']);
+  const estados = await Promise.allSettled(filas.map((f) => getQuestionCacheada(f.questionId!, connectionId, opciones)));
+  return filas.filter((_, i) => {
+    const e = estados[i];
+    return e.status === 'rejected' || e.value.question.status !== 'ANSWERED';
+  });
+}
+
+/**
  * Cuántas respuestas pendientes de revisión tiene una cuenta de ML, sin las que
  * ML ya marca respondidas (alguien contestó directo en ML: no hay nada que
  * revisar). Es lo que muestra "Para revisar". Con `desde`/`hasta` (ISO) cuenta
@@ -159,12 +174,12 @@ export async function countPending(
   opciones?: { forzar?: boolean; desde?: string; hasta?: string },
 ): Promise<number | null> {
   if (agentSource() === 'none') return null;
+  const { desde, hasta } = opciones ?? {};
+  if (!desde && !hasta) return (await pendingRows(connectionId, opciones))?.length ?? null;
   const filas = await listByStatus(connectionId, ['pendiente']);
   const estados = await Promise.allSettled(
     filas.map((f) => getQuestionCacheada(f.questionId!, connectionId, opciones)),
   );
-  const { desde, hasta } = opciones ?? {};
-  if (!desde && !hasta) return estados.filter((e) => e.status === 'rejected' || e.value.question.status !== 'ANSWERED').length;
   return ordenarParaRevisar(
     estados.flatMap((e) => (e.status === 'fulfilled' ? [e.value.question] : [])),
     { sort: 'desc', desde, hasta, sinRespondidas: true },
