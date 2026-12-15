@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'astro/zod';
-import { listarRevisadas, obtenerRevisada } from './respuestas';
+import { BusquedaInvalida, buscarRevisadas, listarRevisadas, obtenerRevisada } from './respuestas';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato YYYY-MM-DD');
 
@@ -37,6 +37,49 @@ export function crearServidorMcp() {
     async ({ estado, desde, hasta, connection_id, limite, offset }) => {
       const r = await listarRevisadas({ estado, desde, hasta, connectionId: connection_id, limite, offset });
       return { ...texto(r), structuredContent: r as unknown as Record<string, unknown> };
+    },
+  );
+
+  server.registerTool(
+    'buscar_respuestas_revisadas',
+    {
+      description:
+        'Busca texto libre en las respuestas revisadas (aprobadas o editadas): en respuesta_agente (lo que propuso el agente) y en respuesta_final (lo que se envió). ' +
+        'No distingue mayúsculas ni acentos y ignora espacios, guiones y signos: "poly v", "Poly-V" y "polyv" encuentran lo mismo. ' +
+        'NO busca en el texto de la pregunta del comprador (no se guarda). ' +
+        'Salida liviana (sin llamar a ML): por cada coincidencia, question_id, fechas, revisor, estado y un fragmento corto con el término en cada campo (null si ese campo no coincide); ' +
+        'después abrí el detalle con obtener_respuesta_revisada. ' +
+        'La fecha de la pregunta no se guarda: desde/hasta (YYYY-MM-DD, hora de Argentina) filtran por la fecha de REVISIÓN por defecto; ' +
+        'con fecha_por="propuesta" filtran por la fecha en que el agente propuso la respuesta (aprox. la fecha de la pregunta). ' +
+        'De la más recientemente revisada a la más vieja. Nunca incluye pendientes.',
+      inputSchema: {
+        q: z.string().min(1).describe('Texto a buscar; debe tener al menos una letra o número'),
+        estado: z.enum(['aprobado', 'editado', 'todas']).default('todas').describe('Filtra por estado; "editado" trae solo las corregidas'),
+        desde: dia.optional().describe('Desde este día (YYYY-MM-DD, hora de Argentina); ver fecha_por'),
+        hasta: dia.optional().describe('Hasta este día inclusive (YYYY-MM-DD, hora de Argentina); ver fecha_por'),
+        fecha_por: z
+          .enum(['revision', 'propuesta'])
+          .default('revision')
+          .describe('Qué fecha filtran desde/hasta: "revision" (cuándo se revisó, default) o "propuesta" (cuándo propuso el agente, ≈ fecha de la pregunta)'),
+        revisor: z.string().optional().describe('Quien revisó (sin distinguir mayúsculas; nombre completo tal como figura)'),
+        connection_id: z.number().int().positive().optional().describe('Id de la cuenta de ML'),
+        limite: z.number().int().min(1).max(50).default(20).describe('Cantidad por página (1-50)'),
+        offset: z.number().int().min(0).default(0).describe('Cuántas saltear, para paginar'),
+      },
+      outputSchema: {
+        total: z.number(),
+        offset: z.number(),
+        items: z.array(z.record(z.string(), z.unknown())),
+      },
+    },
+    async ({ q, estado, desde, hasta, fecha_por, revisor, connection_id, limite, offset }) => {
+      try {
+        const r = await buscarRevisadas({ q, estado, desde, hasta, fechaPor: fecha_por, revisor, connectionId: connection_id, limite, offset });
+        return { ...texto(r), structuredContent: r as unknown as Record<string, unknown> };
+      } catch (e) {
+        if (e instanceof BusquedaInvalida) return { isError: true, content: [{ type: 'text' as const, text: e.message }] };
+        throw e;
+      }
     },
   );
 

@@ -286,6 +286,36 @@ Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin
 
 Si ML falla para una fila, esa fila vuelve igual con `pregunta: null` y `publicacion: null`.
 
+**`buscar_respuestas_revisadas`** — búsqueda de texto libre en las respuestas revisadas (aprobadas o editadas), de la más recientemente revisada a la más vieja. Busca en `respuesta_agente` y `respuesta_final`; **no** en el texto de la pregunta del comprador (no se guarda). No distingue mayúsculas ni acentos (ñ = n) y ignora espacios, guiones y signos: `poly v`, `Poly-V` y `polyv` encuentran lo mismo. Sin ML: la salida es liviana y el detalle se abre con `obtener_respuesta_revisada`.
+
+| Input | |
+|---|---|
+| `q` | Texto a buscar (obligatorio). Si no queda ninguna letra o número tras normalizarlo (ej. `" - "`) es un error de tool |
+| `estado` | `aprobado`, `editado` o `todas` (default `todas`) |
+| `desde` / `hasta` | `YYYY-MM-DD` (hora de Argentina); `hasta` inclusive. Aplican a la fecha de **revisión** (`revisado_en`) salvo que `fecha_por` diga otra cosa |
+| `fecha_por` | `revision` (default) o `propuesta`: con `propuesta`, `desde`/`hasta` filtran por `creado_en` (cuándo el agente propuso la respuesta, ≈ fecha de la pregunta; la fecha real de la pregunta no se guarda) |
+| `revisor` | Quien revisó, sin distinguir mayúsculas (nombre completo tal como figura) |
+| `connection_id` | Cuenta de ML (opcional) |
+| `limite` | 1-50 (default 20) |
+| `offset` | >= 0 (default 0), para paginar |
+
+Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin el límite. Cada item; `fragmentos` trae ~60 caracteres de contexto a cada lado del término, con `…` donde se cortó, y `null` en el campo que no coincide:
+
+```json
+{
+  "question_id": "13662962403",
+  "estado": "editado",
+  "creado_en": "2026-01-01T10:00:00.000Z",
+  "revisado_en": "2026-01-02T10:00:00.000Z",
+  "revisado_por": "Ana",
+  "meli_connection_id": 8,
+  "fragmentos": {
+    "respuesta_agente": "…tenemos la correa Poly-V 6PK para ese modelo…",
+    "respuesta_final": null
+  }
+}
+```
+
 **`obtener_respuesta_revisada`** — input `question_id` (dígitos). Devuelve el mismo item, o un error de tool (`No hay respuesta revisada para esa pregunta`) si no existe o sigue pendiente.
 
 ## Estructura

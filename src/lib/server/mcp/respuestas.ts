@@ -1,7 +1,8 @@
 import { dayToIso } from '../../format';
 import { getQuestionCacheada } from '../ml-cache';
 import type { RevisionStatus } from '../../types';
-import { listarRespuestas, type FilaRevision } from '../revision-db';
+import { buscarRespuestas, listarRespuestas, type FilaRevision } from '../revision-db';
+import { fragmento, normalizar } from './busqueda';
 
 /** Lo único que el MCP expone: lo que una persona revisó. Nunca `pendiente`. */
 const REVISADAS: RevisionStatus[] = ['aprobado', 'editado'];
@@ -82,4 +83,47 @@ export async function obtenerRevisada(questionId: string): Promise<RespuestaRevi
   });
   if (!filas.length) return null;
   return (await enriquecer(filas))[0]!;
+}
+
+export interface FiltroBusqueda extends FiltroRevisadas {
+  q: string;
+  revisor?: string;
+  /** Qué fecha filtran desde/hasta: la de revisión (default) o la de propuesta del agente. */
+  fechaPor?: 'revision' | 'propuesta';
+}
+
+/** Error de entrada del usuario (no de infraestructura): el MCP lo devuelve como error de tool. */
+export class BusquedaInvalida extends Error {}
+
+/** Salida liviana: sin ML, con un fragmento del texto original donde está el término. */
+export async function buscarRevisadas(filtro: FiltroBusqueda) {
+  const { estado = 'todas', desde, hasta, connectionId, limite = 20, offset = 0, revisor, fechaPor = 'revision' } = filtro;
+  const q = normalizar(filtro.q);
+  if (!q) throw new BusquedaInvalida('q debe tener al menos una letra o número (se ignoran espacios, guiones y signos)');
+  const desdeIso = dayToIso(desde ?? null);
+  const hastaIso = dayToIso(hasta ?? null, true);
+  const { total, filas } = await buscarRespuestas({
+    q,
+    statuses: estado === 'todas' ? REVISADAS : [estado],
+    revisor: revisor || undefined,
+    meliConnectionId: connectionId,
+    desde: desdeIso ? new Date(desdeIso) : undefined,
+    hasta: hastaIso ? new Date(hastaIso) : undefined,
+    porCreacion: fechaPor === 'propuesta',
+    limite,
+    offset,
+  });
+  const items = filas.map((f) => ({
+    question_id: f.questionId,
+    estado: f.status,
+    creado_en: f.creadoEn.toISOString(),
+    revisado_en: f.revisadoEn?.toISOString() ?? null,
+    revisado_por: f.revisadoPor,
+    meli_connection_id: f.meliConnectionId,
+    fragmentos: {
+      respuesta_agente: fragmento(f.respuestaPropuesta, q),
+      respuesta_final: fragmento(f.respuestaEnviada, q),
+    },
+  }));
+  return { total, offset, items };
 }

@@ -4,6 +4,7 @@
  */
 import { db } from './db';
 import type { RevisionStatus } from '../types';
+import { ACENTUADAS, BASE } from './mcp/busqueda';
 
 export interface FilaRevision {
   id: string;
@@ -148,6 +149,60 @@ export async function listarRespuestas({
     sql<FilaRevision[]>`
       SELECT ${sql.unsafe(COLUMNAS)} FROM respuesta_agente ${where}
       ORDER BY ${porRevision ? sql`revisado_en DESC, creado_en DESC` : sql`creado_en DESC`}, id DESC
+      LIMIT ${limite} OFFSET ${offset}`,
+  ]);
+  return { total, filas };
+}
+
+export interface FiltrosBusqueda {
+  /** Ya normalizada con `normalizar` (solo [a-z0-9], no vacía). */
+  q: string;
+  statuses: RevisionStatus[];
+  revisor?: string;
+  meliConnectionId?: number;
+  /** Rango (inclusive) sobre `revisado_en`, o sobre `creado_en` si `porCreacion`. */
+  desde?: Date;
+  hasta?: Date;
+  porCreacion?: boolean;
+  limite?: number;
+  offset?: number;
+}
+
+/**
+ * Busca `q` en `respuesta_propuesta` y `respuesta_enviada`, normalizadas igual que `q`
+ * (minúsculas, sin acentos, solo letras y números). `q` solo viaja como parámetro y
+ * `strpos` no interpreta comodines. Más recientes revisadas primero.
+ */
+export async function buscarRespuestas({
+  q,
+  statuses,
+  revisor,
+  meliConnectionId,
+  desde,
+  hasta,
+  porCreacion = false,
+  limite = 20,
+  offset = 0,
+}: FiltrosBusqueda) {
+  const sql = await db();
+  const norm = (col: string) =>
+    sql`regexp_replace(translate(lower(coalesce(${sql(col)}, '')), ${ACENTUADAS}, ${BASE}), '[^a-z0-9]', '', 'g')`;
+  const fecha = sql(porCreacion ? 'creado_en' : 'revisado_en');
+  const condiciones = [
+    sql`status::text IN ${sql(statuses)}`,
+    sql`(strpos(${norm('respuesta_propuesta')}, ${q}) > 0 OR strpos(${norm('respuesta_enviada')}, ${q}) > 0)`,
+    revisor ? sql`lower(revisado_por) = lower(${revisor})` : null,
+    meliConnectionId ? sql`meli_connection_id = ${meliConnectionId}` : null,
+    desde ? sql`${fecha} >= ${desde}` : null,
+    hasta ? sql`${fecha} <= ${hasta}` : null,
+  ].filter((c) => c !== null);
+  const where = sql`WHERE ${condiciones.reduce((acc, c) => sql`${acc} AND ${c}`)}`;
+
+  const [[{ total }], filas] = await Promise.all([
+    sql<{ total: number }[]>`SELECT count(*)::int AS total FROM respuesta_agente ${where}`,
+    sql<FilaRevision[]>`
+      SELECT ${sql.unsafe(COLUMNAS)} FROM respuesta_agente ${where}
+      ORDER BY revisado_en DESC, creado_en DESC, id DESC
       LIMIT ${limite} OFFSET ${offset}`,
   ]);
   return { total, filas };
