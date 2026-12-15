@@ -14,9 +14,10 @@ The review panel must not approve or send an answer whose final text still conta
 
 ## Tasks
 
-- **T1** — S1-S6 — worker — helper + server validation + UI + tests + README — commit: pending
+- **T1** — S1-S6 — worker — helper + server validation + UI + tests + README — commit: 4a9c1f4 ✅
 
 ## Log
 
 - **L1** — Original request (Agent-Framework session, on behalf of Luciano), part 1 verbatim: "## 1. Respuestas aprobadas con marcadores [..] sin completar ... Hay que actualizar la guía de usuario del panel si existe, citando el texto exacto de la UI."
 - **L2** — Diagnosis: `resolverRevision` only validates empty/2000 chars; the inbox card "✓ Aprobar" (`QuestionCard.astro:115-123`) approves without showing the text. No markdown rendering in the app; ML publishes plain text. Luciano approved the plan (implement parts 1 and 2a, separate PRs).
+- **L3** — Evidence: vitest 165 passed / 15 skipped; agent-responses.test.ts and historial.test.ts fail only in the worktree because the local env file is missing (same failure on base 659f906; they pass in the main checkout). astro check 0 errors; build OK. UI not exercised in a browser. Assess: medium, review not due. Risk: none.
