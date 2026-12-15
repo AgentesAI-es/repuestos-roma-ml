@@ -1,6 +1,7 @@
 ---
 import { ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import AgentBadge from './AgentBadge.astro';
+import { encontrarMarcadores } from '../lib/marcadores';
 import { REVISION_LABEL, horaUltimaRespuesta } from '../lib/agent-responses';
 import { formatDate, formatPrice, timeAgo, ML_STATUS_LABEL } from '../lib/format';
 import type { AgentResponse, AgentStatus, QuestionListItem } from '../lib/types';
@@ -22,6 +23,8 @@ const pub = q.publication;
 const detailHref = `/preguntas/${q.id}${connectionId ? `?connection=${connectionId}` : ''}`;
 const answered = q.status === 'ANSWERED';
 const pending = agentStatus === 'pendiente' && agent?.status === 'pendiente';
+// Con marcadores [..] sin completar no se aprueba tal cual: solo queda editar (el servidor también lo valida).
+const marcadores = pending ? encontrarMarcadores(agent!.respuestaPropuesta) : [];
 // Aprobada o editada en el panel en modo privado: quedó como nota y ML la sigue teniendo sin responder.
 const noPublicada = q.status === 'UNANSWERED' && (agent?.status === 'aprobado' || agent?.status === 'editado');
 // Sin responder en ML y sin el agente de por medio: una persona la responde desde acá.
@@ -111,7 +114,12 @@ const replyFormId = `responder-${q.id}`;
     <AgentBadge status={noPublicada ? 'sin_responder' : agentStatus} />
     <div class="actions">
       {
-        pending && (
+        pending && marcadores.length > 0 && (
+          <p class="approve-bloqueado" role="note">Completá los campos entre corchetes antes de aprobar: {marcadores.join(', ')}.</p>
+        )
+      }
+      {
+        pending && marcadores.length === 0 && (
           <form method="post" action="/api/revision" class="approve">
             <input type="hidden" name="id" value={agent!.id} />
             <input type="hidden" name="question_id" value={q.id} />
@@ -345,6 +353,7 @@ const replyFormId = `responder-${q.id}`;
   .side :global(.badge) { justify-content: center; }
   .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .approve { margin: 0; }
+  .approve-bloqueado { margin: 0; font-size: 12px; line-height: 1.35; color: var(--text-faint); }
   .reply-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .reply-form[hidden] { display: none; }
   .reply-form textarea { width: 100%; font-size: 13px; line-height: 1.45; }

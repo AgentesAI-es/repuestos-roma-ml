@@ -192,6 +192,7 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
                         {embed && <input type="hidden" name="embed" value="1" />}
                         <label class="composer-label" for={`respuesta-${h.id}`}>⏳ Propuesta del agente · podés editarla</label>
                         <textarea id={`respuesta-${h.id}`} name="respuesta" class="textarea" rows="3" maxlength="2000" required>{agent.respuestaPropuesta}</textarea>
+                        <p class="composer-error" role="alert" data-marcadores hidden></p>
                         <div class="composer-foot">
                           <span class="muted composer-hint" data-hint>
                             {publica
@@ -236,6 +237,8 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
 </Layout>
 
 <script>
+  import { encontrarMarcadores } from '../../lib/marcadores';
+
   // En el modal: cerrar, y avisarle a la bandeja que algo cambió para que se
   // recargue al cerrar.
   if (window.parent !== window) {
@@ -317,6 +320,7 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
     const textarea = form.querySelector('textarea');
     const submit = form.querySelector<HTMLButtonElement>('[data-submit]');
     const hint = form.querySelector<HTMLElement>('[data-hint]');
+    const aviso = form.querySelector<HTMLElement>('[data-marcadores]');
     if (!textarea || !submit || !hint) return;
     const original = (form.dataset.original ?? '').trim();
     const publica = form.dataset.publica === '1';
@@ -334,6 +338,13 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
         : edited
           ? 'Queda como editada y deja una nota privada en Chats Manager con este texto.'
           : 'Si no la tocás, se aprueba tal cual. No publica nada en Mercado Libre.';
+      // Con marcadores [..] sin completar no se puede aprobar ni enviar (el servidor también lo valida).
+      const marcadores = encontrarMarcadores(textarea.value);
+      submit.disabled = marcadores.length > 0;
+      if (aviso) {
+        aviso.hidden = marcadores.length === 0;
+        aviso.textContent = marcadores.length ? `Completá los campos entre corchetes antes de aprobar: ${marcadores.join(', ')}.` : '';
+      }
       autosize();
     };
     textarea.addEventListener('input', update);

@@ -3,13 +3,14 @@ import { resetEnv, setEnv } from '../../../../test/env';
 import type { FilaRevision } from '../revision-db';
 
 vi.mock('astro:env/server', () => import('../../../../test/env'));
-vi.mock('../revision-db', () => ({ listarRespuestas: vi.fn() }));
+vi.mock('../revision-db', () => ({ listarRespuestas: vi.fn(), buscarRespuestas: vi.fn() }));
 vi.mock('../ml-cache', () => ({ getQuestionCacheada: vi.fn() }));
 
 const { POST, GET, DELETE } = await import('../../../pages/mcp');
-const { listarRespuestas } = await import('../revision-db');
+const { listarRespuestas, buscarRespuestas } = await import('../revision-db');
 const { getQuestionCacheada } = await import('../ml-cache');
 const listar = vi.mocked(listarRespuestas);
+const buscar = vi.mocked(buscarRespuestas);
 const ml = vi.mocked(getQuestionCacheada);
 
 const fila = (extra: Partial<FilaRevision> = {}): FilaRevision => ({
@@ -41,11 +42,13 @@ const detalle = (id: string) =>
 
 beforeEach(() => {
   listar.mockResolvedValue({ total: 0, filas: [] } as never);
+  buscar.mockResolvedValue({ total: 0, filas: [] } as never);
   ml.mockImplementation(async (id) => detalle(id));
 });
 afterEach(() => {
   resetEnv();
   listar.mockReset();
+  buscar.mockReset();
   ml.mockReset();
 });
 
@@ -94,7 +97,7 @@ test('GET y DELETE: 405 (stateless)', async () => {
   expect((await DELETE({} as never)).status).toBe(405);
 });
 
-test('initialize y tools/list: lista las dos tools', async () => {
+test('initialize y tools/list: lista las tools', async () => {
   const init = await rpc({
     jsonrpc: '2.0',
     id: 1,
@@ -105,6 +108,7 @@ test('initialize y tools/list: lista las dos tools', async () => {
   const res = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const json = (await res.json()) as { result: { tools: { name: string }[] } };
   expect(json.result.tools.map((t) => t.name).sort()).toEqual([
+    'buscar_respuestas_revisadas',
     'listar_respuestas_revisadas',
     'obtener_respuesta_revisada',
   ]);
@@ -193,4 +197,75 @@ test('obtener: question_id no numérico se rechaza', async () => {
   const json = await llamar('obtener_respuesta_revisada', { question_id: 'abc' });
   expect(json.result?.isError ?? true).toBe(true);
   expect(listar).not.toHaveBeenCalled();
+});
+
+test('buscar: reenvía los filtros, devuelve salida liviana y no llama a ML', async () => {
+  buscar.mockResolvedValue({
+    total: 1,
+    filas: [fila({ respuestaPropuesta: 'Tenemos la correa Poly-V', respuestaEnviada: 'Texto final' })],
+  } as never);
+  const json = await llamar('buscar_respuestas_revisadas', {
+    q: 'poly v',
+    estado: 'editado',
+    desde: '2026-01-01',
+    hasta: '2026-01-31',
+    fecha_por: 'propuesta',
+    revisor: 'Ana',
+    connection_id: 8,
+    limite: 5,
+    offset: 2,
+  });
+  expect(buscar.mock.calls[0]![0]).toEqual({
+    q: 'polyv',
+    statuses: ['editado'],
+    revisor: 'Ana',
+    meliConnectionId: 8,
+    desde: new Date('2026-01-01T03:00:00.000Z'),
+    hasta: new Date('2026-02-01T02:59:59.999Z'),
+    porCreacion: true,
+    limite: 5,
+    offset: 2,
+  });
+  const out = JSON.parse(json.result!.content[0]!.text);
+  expect(out).toEqual({
+    total: 1,
+    offset: 2,
+    items: [
+      {
+        question_id: '111',
+        estado: 'editado',
+        creado_en: '2026-01-01T10:00:00.000Z',
+        revisado_en: '2026-01-02T10:00:00.000Z',
+        revisado_por: 'Ana',
+        meli_connection_id: 8,
+        fragmentos: { respuesta_agente: 'Tenemos la correa Poly-V', respuesta_final: null },
+      },
+    ],
+  });
+  expect(json.result!.structuredContent).toEqual(out);
+  expect(ml).not.toHaveBeenCalled();
+});
+
+test('buscar: defaults (todas = aprobado+editado, revisión, límite 20) y nunca pendiente', async () => {
+  await llamar('buscar_respuestas_revisadas', { q: 'horario' });
+  const args = buscar.mock.calls[0]![0];
+  expect(args.statuses).toEqual(['aprobado', 'editado']);
+  expect(args.porCreacion).toBe(false);
+  expect(args.limite).toBe(20);
+  expect(args.offset).toBe(0);
+});
+
+test('buscar: q que normaliza a vacío es un error claro y no toca la base', async () => {
+  const json = await llamar('buscar_respuestas_revisadas', { q: ' - . ' });
+  expect(json.result).toMatchObject({ isError: true });
+  expect(json.result!.content[0]!.text).toMatch(/letra o número/);
+  expect(buscar).not.toHaveBeenCalled();
+});
+
+test('buscar: fecha con formato inválido, límite > 50 o fecha_por desconocido se rechaza', async () => {
+  for (const extra of [{ desde: '01/01/2026' }, { hasta: '2026-1-1' }, { limite: 51 }, { fecha_por: 'otra' }]) {
+    const json = await llamar('buscar_respuestas_revisadas', { q: 'poly', ...extra });
+    expect(json.result?.isError ?? true).toBe(true);
+  }
+  expect(buscar).not.toHaveBeenCalled();
 });

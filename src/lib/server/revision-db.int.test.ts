@@ -14,6 +14,7 @@ const { db } = await import('./db');
 const repo = await import('./revision-db');
 const { registrarEnvio } = await import('./revision');
 const { estadisticasDeRevision } = await import('./estadisticas');
+const { normalizar } = await import('./mcp/busqueda');
 
 const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): NuevoEnvio => ({
   questionId,
@@ -134,6 +135,79 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     expect(await ids({ limite: 1, offset: 1 })).toEqual(['701']);
     const filtrado = await repo.listarRespuestas({ meliConnectionId: conexion, desde: new Date('2026-03-04T00:00:00Z'), limite: 1 });
     expect(filtrado.total).toBe(2);
+  });
+
+  describe('buscar', () => {
+    const CONEXION = 55;
+    const TODAS: ('aprobado' | 'editado')[] = ['aprobado', 'editado'];
+
+    async function revisada(questionId: string, propuesta: string, final: string, revisadoPor: string, dia: string, creado: string) {
+      const { id } = await registrarEnvio(envio(questionId, { meliConnectionId: CONEXION, respuestaPropuesta: propuesta }));
+      const sql = await db();
+      await sql`UPDATE respuesta_agente SET creado_en = ${new Date(`${creado}T12:00:00Z`)} WHERE id = ${id}`;
+      await repo.tomarPendiente(id, {
+        status: propuesta === final ? 'aprobado' : 'editado',
+        texto: final,
+        revisadoPor,
+        revisadoEn: new Date(`${dia}T12:00:00Z`),
+      });
+    }
+    const ids = async (f: Partial<Parameters<typeof repo.buscarRespuestas>[0]> & { q: string }) =>
+      (await repo.buscarRespuestas({ statuses: TODAS, meliConnectionId: CONEXION, ...f })).filas.map((x) => x.questionId);
+
+    beforeAll(async () => {
+      await revisada('8001', 'Tenemos la correa Poly-V 6PK', 'Tenemos la correa Poly-V 6PK', 'Ana', '2026-04-10', '2026-04-01');
+      await revisada('8002', 'Hola', 'Sí, la fabricación de espirales es a pedido', 'Juan', '2026-04-20', '2026-04-15');
+      await revisada('8003', 'Atendemos de lunes a viernes', 'Atendemos de lunes a viernes de 9 a 18', 'ana', '2026-05-01', '2026-04-28');
+      await revisada('8004', 'La año 100% original_x', 'La año 100% original_x', 'Ana', '2026-05-02', '2026-05-02');
+      // Pendiente con el mismo texto: nunca aparece.
+      await registrarEnvio(envio('8005', { meliConnectionId: CONEXION, respuestaPropuesta: 'correa Poly-V pendiente' }));
+    });
+
+    test('"poly v", "Poly-V" y "polyv" encuentran la misma fila; la pendiente no', async () => {
+      for (const q of ['poly v', 'Poly-V', 'polyv', 'POLY  V'].map(normalizar)) {
+        expect(await ids({ q })).toEqual(['8001']);
+      }
+      // La pendiente tiene el mismo texto: solo no sale porque el MCP nunca pide ese estado.
+      expect(await ids({ q: 'polyv', statuses: ['pendiente'] })).toEqual(['8005']);
+    });
+
+    test('sin acentos ni mayúsculas, en ambas columnas, y ñ como n', async () => {
+      expect(await ids({ q: normalizar('FABRICACION') })).toEqual(['8002']); // respuesta_enviada
+      expect(await ids({ q: normalizar('fabricación') })).toEqual(['8002']);
+      expect(await ids({ q: normalizar('ano') })).toEqual(['8004']);
+      expect(await ids({ q: normalizar('AÑO') })).toEqual(['8004']);
+      expect(await ids({ q: normalizar('hola') })).toEqual(['8002']); // respuesta_propuesta
+    });
+
+    test('los comodines de LIKE y los signos de q no matchean todo', async () => {
+      expect(await ids({ q: normalizar('100%') })).toEqual(['8004']);
+      expect(await ids({ q: normalizar('original_x') })).toEqual(['8004']);
+      expect(await ids({ q: normalizar('%') + 'zzz' })).toEqual([]);
+    });
+
+    test('revisor sin distinguir mayúsculas, más reciente revisada primero', async () => {
+      expect(await ids({ q: 'a', revisor: 'ANA' })).toEqual(['8004', '8003', '8001']);
+      expect(await ids({ q: 'a', revisor: 'Juan' })).toEqual(['8002']);
+    });
+
+    test('estado: solo editado / solo aprobado', async () => {
+      expect(await ids({ q: 'a', statuses: ['aprobado'] })).toEqual(['8004', '8001']);
+      expect(await ids({ q: 'a', statuses: ['editado'] })).toEqual(['8003', '8002']);
+    });
+
+    test('desde/hasta sobre revisado_en por defecto y sobre creado_en con porCreacion', async () => {
+      const rango = { desde: new Date('2026-04-15T00:00:00Z'), hasta: new Date('2026-04-30T00:00:00Z') };
+      expect(await ids({ q: 'a', ...rango })).toEqual(['8002']); // revisada el 20
+      expect(await ids({ q: 'a', ...rango, porCreacion: true })).toEqual(['8003', '8002']); // creadas el 28 y el 15
+    });
+
+    test('limite/offset y total sin el límite; otra cuenta no aparece', async () => {
+      const r = await repo.buscarRespuestas({ q: 'a', statuses: TODAS, meliConnectionId: CONEXION, limite: 1, offset: 1 });
+      expect(r.total).toBe(4);
+      expect(r.filas.map((f) => f.questionId)).toEqual(['8003']);
+      expect(await ids({ q: 'a', meliConnectionId: CONEXION + 1 })).toEqual([]);
+    });
   });
 
   test('filaPorId con un id que no es uuid: null, sin error de la base', async () => {

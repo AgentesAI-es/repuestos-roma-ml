@@ -8,6 +8,7 @@
  */
 import { CHATWOOT_BOT_TOKEN, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje } from './chatwoot';
+import { encontrarMarcadores } from '../marcadores';
 import { HttpError, publicarEnML } from './errors';
 import * as repo from './revision-db';
 import type { FilaRevision } from './revision-db';
@@ -79,6 +80,9 @@ export const encabezadoRevision = (status: 'aprobado' | 'editado', revisadoPor: 
  * ya estaba resuelta (dos personas a la vez no se pisan: la toma es un UPDATE
  * condicionado a `pendiente`).
  *
+ * Si el texto final todavía tiene marcadores `[..]`, 422 `MARCADORES_SIN_COMPLETAR`
+ * antes de tomar la fila.
+ *
  * Con `ML_RESPUESTA_PUBLICA`, el texto final se publica en ML por la
  * integración (`answerQuestion`) usando el `question_id` y la cuenta de la fila:
  * se responde a ESA pregunta, no a la última de la conversación. No pasa por
@@ -104,6 +108,15 @@ export async function resolverRevision(
   const { status, texto } = decidirRevision(actual.respuestaPropuesta, respuestaEditada);
   if (texto.length > 2000) {
     throw new HttpError(400, 'Mercado Libre acepta hasta 2000 caracteres por respuesta.', 'MUY_LARGA');
+  }
+  // Un marcador [..] sin completar no se aprueba ni se envía (ni tal cual ni editado).
+  const marcadores = encontrarMarcadores(texto);
+  if (marcadores.length) {
+    throw new HttpError(
+      422,
+      `Completá los campos entre corchetes antes de aprobar: ${marcadores.join(', ')}.`,
+      'MARCADORES_SIN_COMPLETAR',
+    );
   }
   const conNota = !ML_RESPUESTA_PUBLICA && actual.cwAccountId && actual.cwConversationId;
   // Antes de tomar la fila: sin pregunta o cuenta de ML no hay a quién responder, y no tiene sentido marcarla.
