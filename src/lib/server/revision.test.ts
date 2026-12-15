@@ -232,3 +232,51 @@ test('sin ML_RESPUESTA_PUBLICA no se llama a la integración: solo la nota priva
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(String(fetch.mock.calls[0]![0])).toBe('https://chat.example.com/api/v1/accounts/3/conversations/6459/messages');
 });
+
+// --- Marcadores [..] sin completar: no se aprueba ni se envía ---
+
+const MENSAJE_MARCADORES = 'Completá los campos entre corchetes antes de aprobar: [Sí/No], [lado].';
+
+const sinSalida = (fetch: { mock: { calls: unknown[] } }) => {
+  expect(repo.tomarPendiente).not.toHaveBeenCalled();
+  expect(fetch.mock.calls).toHaveLength(0);
+  expect(fila).toMatchObject({ status: 'pendiente', respuestaEnviada: null, revisadoPor: null });
+};
+
+test('aprobar tal cual con marcadores en la propuesta: 422, no toma la fila ni publica ni deja nota', async () => {
+  publicar();
+  fila.respuestaPropuesta = 'Es [Sí/No] y va del [lado].';
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok());
+  const err = await resolverRevision(fila.id, 'Juan').catch((e) => e);
+  expect(err).toMatchObject({ status: 422, code: 'MARCADORES_SIN_COMPLETAR', message: MENSAJE_MARCADORES });
+  sinSalida(fetch);
+});
+
+test('sin ML_RESPUESTA_PUBLICA, con marcadores: tampoco deja la nota en Chatwoot', async () => {
+  fila.respuestaPropuesta = 'Es [Sí/No] y va del [lado].';
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 1 }));
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toMatchObject({ status: 422, code: 'MARCADORES_SIN_COMPLETAR' });
+  sinSalida(fetch);
+});
+
+test('editada que todavía tiene marcadores: 422 y la fila queda pendiente', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 1 }));
+  const err = await resolverRevision(fila.id, 'Juan', 'Es [Sí/No] y va del [lado].').catch((e) => e);
+  expect(err).toMatchObject({ status: 422, code: 'MARCADORES_SIN_COMPLETAR', message: MENSAJE_MARCADORES });
+  sinSalida(fetch);
+});
+
+test('editada con los marcadores completados: se resuelve como editada', async () => {
+  fila.respuestaPropuesta = 'Es [Sí/No] y va del [lado].';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 1 }));
+  await expect(resolverRevision(fila.id, 'Juan', 'Es Sí y va del lado derecho.')).resolves.toMatchObject({
+    status: 'editado',
+    respuestaEnviada: 'Es Sí y va del lado derecho.',
+  });
+});
+
+test('un link markdown en la respuesta no bloquea la aprobación', async () => {
+  fila.respuestaPropuesta = 'Mirá [la ficha](https://ml.com/x).';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 1 }));
+  await expect(resolverRevision(fila.id, 'Juan')).resolves.toMatchObject({ status: 'aprobado' });
+});

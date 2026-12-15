@@ -211,6 +211,12 @@ En **Sin responder**, cada card tiene **Responder**: una persona escribe la resp
 - Si el envío falla, la lista vuelve con el error y el form de esa pregunta reabierto con el borrador (guardado en `sessionStorage` del navegador al enviar, no en la URL ni en el servidor; `respuesta_q=<id>` indica cuál). Al enviar bien se descartan los borradores.
 - No escribe en `respuesta_agente`: la pregunta pasa a Respondidas cuando ML la marca `ANSWERED`.
 
+**Marcadores sin completar.** Cuando al agente le falta un dato deja marcadores entre corchetes (`[Sí/No]`, `[lado]`, `[medida]`, `[confirmación]`) para que la persona que revisa los complete. Una respuesta cuyo texto final todavía tenga uno no se aprueba ni se envía, ni tal cual ni editada. Un marcador es un grupo entre corchetes de 1 a 40 caracteres, sin salto de línea ni corchetes adentro y que no va seguido de `(`: un link `[texto](url)` no cuenta.
+
+- En el detalle de la pregunta, mientras el cuadro de la propuesta tenga marcadores, el botón (**Aprobar** / **Enviar editada**) queda deshabilitado y arriba del botón aparece el aviso `Completá los campos entre corchetes antes de aprobar: [Sí/No], [lado].`, con los marcadores que faltan; se actualiza al escribir y desaparece al completarlos.
+- En la card de la bandeja, si la propuesta tiene marcadores no se muestra **✓ Aprobar**: en su lugar va el mismo aviso y queda **✎ Editar**, que abre el detalle.
+- El servidor lo valida igual (no depende de la UI): `POST /api/revision` responde con el mismo texto como error (`revision_error`; internamente 422 `MARCADORES_SIN_COMPLETAR`), la respuesta queda `pendiente` y no se publica en Mercado Libre ni se deja la nota en Chatwoot.
+
 La pestaña **Aprobadas** muestra solo las respuestas del agente que una persona aprobó o editó (filas `aprobado` / `editado`), sacadas de la tabla como "Para revisar". **Respondidas** incluye además las que se contestaron directo en ML.
 
 Mientras las respuestas del agente sean notas privadas en Chatwoot (fase de desarrollo), las que respondió **sin** pedir revisión no quedan en la tabla y ML las sigue viendo sin responder: el panel las muestra como "Sin responder".
