@@ -14,9 +14,10 @@ New MCP tool `buscar_respuestas_revisadas` to search reviewed answers by free te
 
 ## Tasks
 
-- **T1** — S1-S6 — worker — DB search query + normalization/snippet helper + MCP tool + tests + README — commit: pending
+- **T1** — S1-S6 — worker — DB search query + normalization/snippet helper + MCP tool + tests + README — commit: 619bb24 ✅
 
 ## Log
 
 - **L1** — Original request (Agent-Framework session, on behalf of Luciano), part 2 verbatim: "## 2. Búsqueda de texto en el MCP de respuestas revisadas ... Tests y documentación del MCP."
 - **L2** — Diagnosis: question text not in DB (fetched live from ML with in-memory cache, `ml-cache.ts`), no question date stored. Luciano decided: do not store the question (no migration); implement 2a.
+- **L3** — Evidence: mcp + busqueda tests 23/23; full vitest 168 passed / 22 skipped (agent-responses.test.ts and historial.test.ts fail only in the worktree because the local env file is missing, same on base 659f906); DB int test 22/22 against Postgres 16 in Docker; astro check 0 errors; build OK. Slice: 445 authored lines in one commit (over the ~400 advisory; tests + README are most of it). Risk: none (read-only query, user input only as bound parameter).
