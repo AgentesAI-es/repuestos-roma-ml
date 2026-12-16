@@ -89,7 +89,9 @@ const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : Number.N
  * Filtra por desde/hasta y ordena por `date_created`. Compara instantes y no
  * texto: ML manda las fechas con su offset (`-04:00`) y los filtros vienen en
  * UTC (`Z`), así que el orden de los strings no es el de las fechas. Las que no
- * tienen fecha van al final. `sinRespondidas` saca las que ML ya marca respondidas.
+ * tienen fecha van al final. `sinRespondidas` deja solo las que ML tiene sin
+ * responder (`UNANSWERED`): saca las respondidas y las de otros estados (cerrada,
+ * eliminada, en revisión), que la pestaña "Sin responder" tampoco lista.
  */
 export function ordenarParaRevisar<T extends Pick<Question, 'date_created' | 'status'>>(
   questions: T[],
@@ -98,7 +100,7 @@ export function ordenarParaRevisar<T extends Pick<Question, 'date_created' | 'st
   const min = ms(desde);
   const max = ms(hasta);
   return questions
-    .filter((q) => !sinRespondidas || q.status !== 'ANSWERED')
+    .filter((q) => !sinRespondidas || q.status === 'UNANSWERED')
     .filter((q) => {
       const t = ms(q.date_created);
       if (Number.isNaN(t)) return !desde && !hasta;
@@ -144,8 +146,9 @@ export async function getAgentResponses(questionIds: number[]): Promise<AgentRes
 }
 
 /**
- * Las filas pendientes de una cuenta que ML no marca respondidas: las que cuenta
- * `countPending` sin rango (si ML falla para una, se incluye). `null` sin base.
+ * Las filas pendientes de una cuenta cuya pregunta ML sigue teniendo sin responder
+ * (`UNANSWERED`; las de otros estados no se listan en "Sin responder"): las que
+ * cuenta `countPending` sin rango (si ML falla para una, se incluye). `null` sin base.
  * El gráfico de estadísticas las usa por su `creadoEn`. Tira si la base falla.
  */
 export async function pendingRows(connectionId: number, opciones?: { forzar?: boolean }): Promise<AgentResponse[] | null> {
@@ -154,14 +157,15 @@ export async function pendingRows(connectionId: number, opciones?: { forzar?: bo
   const estados = await Promise.allSettled(filas.map((f) => getQuestionCacheada(f.questionId!, connectionId, opciones)));
   return filas.filter((_, i) => {
     const e = estados[i];
-    return e.status === 'rejected' || e.value.question.status !== 'ANSWERED';
+    return e.status === 'rejected' || e.value.question.status === 'UNANSWERED';
   });
 }
 
 /**
- * Cuántas respuestas pendientes de revisión tiene una cuenta de ML, sin las que
- * ML ya marca respondidas (alguien contestó directo en ML: no hay nada que
- * revisar). Es lo que muestra "Para revisar". Con `desde`/`hasta` (ISO) cuenta
+ * Cuántas respuestas pendientes de revisión tiene una cuenta de ML, solo de
+ * preguntas que ML sigue teniendo sin responder: no cuenta las respondidas
+ * (alguien contestó directo en ML) ni las de otros estados (cerrada, eliminada,
+ * en revisión), que la pestaña no lista. Es lo que muestra "Para revisar". Con `desde`/`hasta` (ISO) cuenta
  * solo las preguntas cuya fecha cae en ese rango (como la lista); si no se
  * conoce la fecha de una (ML falló) no se la puede ubicar y queda afuera.
  * Sin rango, cuenta todas.

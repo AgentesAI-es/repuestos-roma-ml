@@ -44,6 +44,12 @@ describe('countPending', () => {
     expect(await countPending(7)).toBe(1);
   });
 
+  it('no cuenta las pendientes que ML tiene en otro estado (cerrada, eliminada, en revisión): no se listan', async () => {
+    filas.value = ['1', '2', '3', '4'].map((q) => ({ id: Number(q), questionId: q }));
+    ml.estados = { '1': 'UNANSWERED', '2': 'CLOSED_UNANSWERED', '3': 'DELETED', '4': 'UNDER_REVIEW' };
+    expect(await countPending(7)).toBe(1);
+  });
+
   it('pasa la cuenta y forzar al caché de ML', async () => {
     filas.value = [{ id: 1, questionId: '1' }];
     ml.estados = { '1': 'UNANSWERED' };
@@ -75,6 +81,11 @@ describe('countPending con rango', () => {
     expect(await countPending(7, { desde: '2026-11-15T03:00:00.000Z', hasta: '2026-11-30T02:59:59.999Z' })).toBe(2);
     expect(await countPending(7, { desde: '2026-11-21T03:00:00.000Z' })).toBe(1);
     expect(await countPending(7, { hasta: '2026-11-15T03:00:00.000Z' })).toBe(1);
+  });
+
+  it('con rango, tampoco cuenta las que ML tiene en otro estado', async () => {
+    ml.estados = { ...ml.estados, '2': 'CLOSED_UNANSWERED' };
+    expect(await countPending(7, { desde: '2026-11-15T03:00:00.000Z' })).toBe(1);
   });
 
   it('sin rango cuenta todas (comportamiento anterior)', async () => {
