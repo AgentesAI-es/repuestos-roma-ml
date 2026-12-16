@@ -353,7 +353,8 @@ const replyFormId = `responder-${q.id}`;
   .side :global(.badge) { justify-content: center; }
   .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .approve { margin: 0; }
-  .approve-bloqueado { margin: 0; font-size: 12px; line-height: 1.35; color: var(--text-faint); }
+  /* Sin ancho propio (`contain`): toma el de la columna (badge y "Editar") y baja de línea, en vez de estirarla. */
+  .approve-bloqueado { margin: 0; font-size: 12px; line-height: 1.35; color: var(--text-faint); contain: inline-size; }
   .reply-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .reply-form[hidden] { display: none; }
   .reply-form textarea { width: 100%; font-size: 13px; line-height: 1.45; }
