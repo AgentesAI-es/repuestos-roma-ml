@@ -111,8 +111,14 @@ const CARDS = [
   {
     label: 'El agente mandó a revisar',
     valor: formatPct(marca.pctARevisar),
-    detalle: marca.conMarca ? `El agente aprobó directo ${formatPct(marca.pctLista)} · sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
-    title: 'Lo que marcó el agente al proponer: a revisar o lista para publicar (aprobó directo). Sobre las revisadas que tienen la marca; no cuenta las anteriores a la marca',
+    detalle: marca.conMarca ? `sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
+    title: 'Las que el agente marcó "A revisar" al proponer. Sobre las revisadas que tienen la marca; no cuenta las anteriores a la marca',
+  },
+  {
+    label: 'El agente aprobó directo',
+    valor: formatPct(marca.pctLista),
+    detalle: cambios.clasificadas ? `De esas, ${formatPct(cambios.pct)} fueron editadas por contenido` : null,
+    title: 'Las que el agente marcó "Lista para publicar" (no las mandó a revisar). Editadas por contenido: complemento o ajuste de contenido (no cuentan forma ni retoque menor), sobre las ya clasificadas',
   },
   { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
   {
@@ -221,11 +227,6 @@ const CARDS = [
               <tr><td>{ETIQUETAS_CLASIFICACION[c.clasificacion]}</td><td class="num">{formatTotal(c.n)}</td><td class="num">{formatPct(c.pct)}</td></tr>
             ))}
             <tr class="total"><td>Utilizables</td><td class="num">{formatTotal(resultado.utilizables)}</td><td class="num">{formatPct(resultado.pctUtilizables)}</td></tr>
-            {cambios.clasificadas > 0 && (
-              <tr title="Las que el agente marcó Lista para publicar (no las mandó a revisar) y la persona terminó editando por contenido: complemento o ajuste de contenido; no cuentan forma ni retoque menor">
-                <td>Enviadas a publicar directo por el agente, editadas por contenido</td><td class="num">{formatTotal(cambios.conCambio)}</td><td class="num">{formatPct(cambios.pct)} de {formatTotal(cambios.clasificadas)} enviadas directo</td>
-              </tr>
-            )}
           </tbody>
           <tfoot><tr><td>Sin clasificar</td><td class="num">{formatTotal(resultado.sinClasificar)}</td><td class="num">no entran en los %</td></tr></tfoot>
         </table>
