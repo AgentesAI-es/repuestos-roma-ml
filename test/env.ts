@@ -25,6 +25,10 @@ export let ML_API_URL: string;
 export let ML_API_TOKEN: string | undefined;
 export let ERP_API_URL: string | undefined;
 export let ERP_API_KEY: string | undefined;
+export let OPENROUTER_API_KEY: string | undefined;
+export let OPENROUTER_URL: string;
+export let OPENROUTER_TIMEOUT_MS: number;
+export let JEV_MODEL: string;
 
 interface Env {
   DATABASE_URL?: string;
@@ -40,6 +44,10 @@ interface Env {
   ML_API_TOKEN?: string;
   ERP_API_URL?: string;
   ERP_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_URL?: string;
+  OPENROUTER_TIMEOUT_MS?: number;
+  JEV_MODEL?: string;
   FORZAR_REVISION?: boolean;
 }
 
@@ -57,6 +65,10 @@ export function setEnv(v: Env) {
   if ('ML_API_TOKEN' in v) ML_API_TOKEN = v.ML_API_TOKEN;
   if ('ERP_API_URL' in v) ERP_API_URL = v.ERP_API_URL;
   if ('ERP_API_KEY' in v) ERP_API_KEY = v.ERP_API_KEY;
+  if ('OPENROUTER_API_KEY' in v) OPENROUTER_API_KEY = v.OPENROUTER_API_KEY;
+  if ('OPENROUTER_URL' in v) OPENROUTER_URL = v.OPENROUTER_URL!;
+  if ('OPENROUTER_TIMEOUT_MS' in v) OPENROUTER_TIMEOUT_MS = v.OPENROUTER_TIMEOUT_MS!;
+  if ('JEV_MODEL' in v) JEV_MODEL = v.JEV_MODEL!;
   if ('FORZAR_REVISION' in v) FORZAR_REVISION = v.FORZAR_REVISION!;
 }
 
@@ -75,6 +87,10 @@ export function resetEnv() {
   ML_API_TOKEN = undefined;
   ERP_API_URL = undefined;
   ERP_API_KEY = undefined;
+  OPENROUTER_API_KEY = undefined;
+  OPENROUTER_URL = 'https://openrouter.ai';
+  OPENROUTER_TIMEOUT_MS = 5000;
+  JEV_MODEL = 'typesafe/jev-1.16';
 }
 
 resetEnv();

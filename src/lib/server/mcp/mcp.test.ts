@@ -147,6 +147,8 @@ test('listar: items enriquecidos y solo aprobado/editado aunque estado sea "toda
         revisado_por: 'Ana',
         revisado_en: '2026-01-02T10:00:00.000Z',
         meli_connection_id: 8,
+        clasificacion: null,
+        motivo: null,
       },
     ],
   });
@@ -185,6 +187,23 @@ test('obtener: devuelve el item de una revisada', async () => {
   const json = await llamar('obtener_respuesta_revisada', { question_id: '111' });
   expect(listar.mock.calls[0]![0]).toMatchObject({ questionIds: ['111'], statuses: ['aprobado', 'editado'] });
   expect(JSON.parse(json.result!.content[0]!.text).question_id).toBe('111');
+});
+
+test('clasificación y motivo: salen en listar, obtener y buscar (null si no está clasificada)', async () => {
+  const clasificada = fila({ clasificacion: 'complemento', motivo: 'detalle_util' });
+  listar.mockResolvedValue({ total: 1, filas: [clasificada] } as never);
+  buscar.mockResolvedValue({ total: 1, filas: [clasificada] } as never);
+  const l = JSON.parse((await llamar('listar_respuestas_revisadas', {})).result!.content[0]!.text);
+  expect(l.items[0]).toMatchObject({ clasificacion: 'complemento', motivo: 'detalle_util' });
+  const o = JSON.parse((await llamar('obtener_respuesta_revisada', { question_id: '111' })).result!.content[0]!.text);
+  expect(o).toMatchObject({ clasificacion: 'complemento', motivo: 'detalle_util' });
+  const b = JSON.parse((await llamar('buscar_respuestas_revisadas', { q: 'texto' })).result!.content[0]!.text);
+  expect(b.items[0]).toMatchObject({ clasificacion: 'complemento', motivo: 'detalle_util' });
+
+  listar.mockResolvedValue({ total: 1, filas: [fila({ clasificacion: undefined })] } as never);
+  const sin = JSON.parse((await llamar('listar_respuestas_revisadas', {})).result!.content[0]!.text);
+  expect(sin.items[0].clasificacion).toBeNull();
+  expect(sin.items[0].motivo).toBeNull();
 });
 
 test('obtener: pregunta pendiente o inexistente es un error de tool', async () => {
@@ -238,6 +257,8 @@ test('buscar: reenvía los filtros, devuelve salida liviana y no llama a ML', as
         revisado_en: '2026-01-02T10:00:00.000Z',
         revisado_por: 'Ana',
         meli_connection_id: 8,
+        clasificacion: null,
+        motivo: null,
         fragmentos: { respuesta_agente: 'Tenemos la correa Poly-V', respuesta_final: null },
       },
     ],

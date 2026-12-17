@@ -10,6 +10,7 @@ import { CHATWOOT_BOT_TOKEN, ML_RESPUESTA_PUBLICA } from 'astro:env/server';
 import { enviarMensaje } from './chatwoot';
 import { encontrarMarcadores } from '../marcadores';
 import { HttpError, publicarEnML } from './errors';
+import { clasificarFila } from './clasificador';
 import * as repo from './revision-db';
 import type { FilaRevision } from './revision-db';
 
@@ -161,6 +162,10 @@ ${texto}`,
     await repo.devolverAPendiente(id, status, revisadoEn);
     throw err;
   }
+  // Qué hizo la persona (ver clasificador.ts): en segundo plano, nunca afecta la respuesta.
+  void Promise.resolve()
+    .then(() => clasificarFila(fila))
+    .catch((err) => console.error('[clasificador] no se pudo clasificar la fila', fila.id, err instanceof Error ? err.message : err));
   return fila;
 }
 

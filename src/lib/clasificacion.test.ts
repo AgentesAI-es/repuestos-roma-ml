@@ -1,0 +1,103 @@
+import { expect, test } from 'vitest';
+import {
+  CLASIFICACIONES,
+  MOTIVOS,
+  clasificarDeterministico,
+  distanciaPalabras,
+  esUtilizable,
+  palabrasDelCuerpo,
+} from './clasificacion';
+
+const editado = (propuesta: string, enviada: string) => clasificarDeterministico({ status: 'editado', propuesta, enviada });
+
+test('aprobado: aprobada, sin mirar los textos', () => {
+  expect(clasificarDeterministico({ status: 'aprobado', propuesta: 'Sí, le va.', enviada: 'Sí, le va.' })).toBe('aprobada');
+});
+
+test('editado con el mismo texto: solo forma', () => {
+  expect(editado('Sí, le va al Golf 94.', 'Sí, le va al Golf 94.')).toBe('forma');
+});
+
+test('solo cambia la firma: forma', () => {
+  expect(
+    editado(
+      'Hola, sí, le va al Golf 94. Saludos, Repuestos Roma',
+      'Hola, sí, le va al Golf 94. Saludos, Gustavo de Repuestos Roma-',
+    ),
+  ).toBe('forma');
+});
+
+test('solo cambian saludo y cierre: forma', () => {
+  expect(
+    editado(
+      '¡Hola! Sí, tenemos stock. Esperamos su compra.',
+      'Buenas tardes, sí, tenemos stock. Saludos cordiales, Gustavo de Repuestos Roma',
+    ),
+  ).toBe('forma');
+  expect(editado('Buen día. Sí, tenemos stock.', 'Sí, tenemos stock.')).toBe('forma');
+});
+
+test('solo cambia la puntuación, mayúsculas o acentos: forma', () => {
+  expect(editado('Si, le va al Golf; es compatible', 'Sí, le va al Golf. Es compatible!')).toBe('forma');
+  expect(editado('Sí  le va\nal golf', 'Sí, le va al Golf')).toBe('forma');
+});
+
+test('cambio de 2 palabras: retoque menor', () => {
+  expect(editado('Sí, le va al Golf 94. Es original.', 'Sí, le va al Golf 95. Es alternativo.')).toBe('retoque_menor');
+});
+
+test('hasta 3 palabras (sustitución, inserción o borrado = 1 cada una): retoque menor', () => {
+  expect(editado('Tenemos stock de la correa original', 'Tenemos stock de la correa')).toBe('retoque_menor'); // -1
+  expect(editado('Tenemos stock', 'Tenemos stock de la correa')).toBe('retoque_menor'); // +3
+  expect(editado('Tenemos stock de la correa', 'Tenemos stock de la bomba')).toBe('retoque_menor'); // 1 sustitución
+});
+
+test('4 palabras o más: necesita el modelo', () => {
+  expect(editado('Tenemos stock', 'Tenemos stock de la correa original')).toBe('modelo');
+  expect(
+    editado('Sí, le va al Golf 94.', 'No, no le va al Golf 94. Necesita el modelo con aire acondicionado.'),
+  ).toBe('modelo');
+});
+
+test('el retoque se mide sin saludo ni cierre', () => {
+  expect(
+    editado('Hola. Sí, le va al Golf 94. Saludos, Repuestos Roma', 'Buenas tardes. Sí, le va al Golf 95. Saludos'),
+  ).toBe('retoque_menor');
+});
+
+test('palabrasDelCuerpo: sin acentos, minúsculas, sin puntuación, sin saludo ni firma', () => {
+  expect(palabrasDelCuerpo('¡Hola, buen día! Sí, TENEMOS la Correa. Saludos, Gustavo de Repuestos Roma-')).toEqual([
+    'si',
+    'tenemos',
+    'la',
+    'correa',
+  ]);
+  expect(palabrasDelCuerpo('Sí, tenemos. Esperamos su compra')).toEqual(['si', 'tenemos']);
+});
+
+test('distanciaPalabras: Levenshtein por palabra', () => {
+  expect(distanciaPalabras(['a', 'b'], ['a', 'b'])).toBe(0);
+  expect(distanciaPalabras(['a', 'b', 'c'], ['a', 'x', 'c'])).toBe(1);
+  expect(distanciaPalabras([], ['a', 'b'])).toBe(2);
+  expect(distanciaPalabras(['a', 'b', 'c'], [])).toBe(3);
+});
+
+test('utilizable: aprobada, forma y retoque menor; complemento y contenido no', () => {
+  expect(esUtilizable('aprobada')).toBe(true);
+  expect(esUtilizable('forma')).toBe(true);
+  expect(esUtilizable('retoque_menor')).toBe(true);
+  expect(esUtilizable('complemento')).toBe(false);
+  expect(esUtilizable('contenido')).toBe(false);
+  expect(esUtilizable(null)).toBe(false);
+});
+
+test('los códigos coinciden con los CHECK de la migración 0003', () => {
+  expect([...CLASIFICACIONES]).toEqual(['aprobada', 'forma', 'retoque_menor', 'complemento', 'contenido']);
+  expect([...MOTIVOS]).toEqual([
+    'dato_marcado',
+    'pidio_dato_innecesario',
+    'falto_pedir_dato',
+    'detalle_util',
+    'stock_publicacion_tecnica',
+  ]);
+});

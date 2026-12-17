@@ -15,6 +15,7 @@ const repo = await import('./revision-db');
 const { registrarEnvio } = await import('./revision');
 const { estadisticasDeRevision, marcaDelAgente } = await import('./estadisticas');
 const { normalizar } = await import('./mcp/busqueda');
+const { barrerSinClasificar, clasificarFila } = await import('./clasificador');
 
 const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): NuevoEnvio => ({
   questionId,
@@ -42,7 +43,11 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
   test('las migraciones quedan anotadas y no se repiten', async () => {
     const sql = await db();
     const hechas = await sql`SELECT nombre FROM _migraciones`;
-    expect(hechas.map((m) => m.nombre)).toEqual(['0001_respuesta_agente', '0002_revision_pedida']);
+    expect(hechas.map((m) => m.nombre)).toEqual([
+      '0001_respuesta_agente',
+      '0002_revision_pedida',
+      '0003_clasificacion',
+    ]);
   });
 
   test('registrar: crea, y un reenvío de la misma pregunta pendiente la actualiza', async () => {
@@ -324,6 +329,143 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
 
     test('lista de cuentas vacía: sin consultar, sin días y tiempos null', async () => {
       expect(await estadisticasDeRevision([], {})).toEqual({ dias: [], tiempoPromedioMs: null, tiempoMedianoMs: null });
+    });
+  });
+
+  describe('clasificación (migración 0003)', () => {
+    const CLAS = 66;
+    const revisar = async (
+      questionId: string,
+      status: 'aprobado' | 'editado',
+      enviada: string,
+      dia: string,
+      propuesta = 'Sí, le va al Golf 94.',
+    ) => {
+      const { id } = await registrarEnvio(envio(questionId, { meliConnectionId: CLAS, respuestaPropuesta: propuesta }));
+      await repo.tomarPendiente(id, { status, texto: enviada, revisadoPor: 'Ana', revisadoEn: new Date(`${dia}T12:00:00Z`) });
+      return id;
+    };
+    const SIN_MODELO = { clasificacion: 'forma', motivo: null, confianza: null, modelo: 'reglas' } as const;
+
+    test('las columnas existen, son nullable y arrancan en null', async () => {
+      const sql = await db();
+      const cols = await sql`
+        SELECT column_name, data_type, is_nullable FROM information_schema.columns
+        WHERE table_name = 'respuesta_agente' AND column_name IN
+          ('clasificacion', 'motivo', 'clasificacion_confianza', 'clasificacion_modelo', 'clasificado_en')
+        ORDER BY column_name`;
+      expect(cols.map((c) => [c.column_name, c.data_type, c.is_nullable])).toEqual([
+        ['clasificacion', 'text', 'YES'],
+        ['clasificacion_confianza', 'real', 'YES'],
+        ['clasificacion_modelo', 'text', 'YES'],
+        ['clasificado_en', 'timestamp with time zone', 'YES'],
+        ['motivo', 'text', 'YES'],
+      ]);
+      const id = await revisar('9201', 'aprobado', 'Sí, le va al Golf 94.', '2026-04-01');
+      expect(await repo.filaPorId(id)).toMatchObject({ clasificacion: null, motivo: null });
+    });
+
+    test('los CHECK rechazan clases y motivos desconocidos, y aceptan los válidos y null', async () => {
+      const sql = await db();
+      const id = await revisar('9202', 'aprobado', 'Sí, le va al Golf 94.', '2026-04-01');
+      await expect(sql`UPDATE respuesta_agente SET clasificacion = 'inventada' WHERE id = ${id}`).rejects.toThrow(/check/i);
+      await expect(sql`UPDATE respuesta_agente SET motivo = 'inventado' WHERE id = ${id}`).rejects.toThrow(/check/i);
+      for (const c of ['aprobada', 'forma', 'retoque_menor', 'complemento', 'contenido']) {
+        await sql`UPDATE respuesta_agente SET clasificacion = ${c} WHERE id = ${id}`;
+      }
+      for (const m of ['dato_marcado', 'pidio_dato_innecesario', 'falto_pedir_dato', 'detalle_util', 'stock_publicacion_tecnica']) {
+        await sql`UPDATE respuesta_agente SET motivo = ${m} WHERE id = ${id}`;
+      }
+      await sql`UPDATE respuesta_agente SET clasificacion = NULL, motivo = NULL WHERE id = ${id}`;
+      expect(await repo.filaPorId(id)).toMatchObject({ clasificacion: null, motivo: null });
+    });
+
+    test('guardarClasificacion: escribe una vez (WHERE clasificacion IS NULL) y nunca pisa', async () => {
+      const id = await revisar('9203', 'editado', 'Otra', '2026-04-01');
+      const primera = { clasificacion: 'complemento' as const, motivo: 'detalle_util' as const, confianza: 0.8, modelo: 'typesafe/jev-1.16' };
+      expect(await repo.guardarClasificacion(id, primera)).toBe(true);
+      expect(
+        await repo.guardarClasificacion(id, { clasificacion: 'contenido', motivo: 'falto_pedir_dato', confianza: 0.5, modelo: 'otro' }),
+      ).toBe(false);
+      expect(await repo.guardarClasificacion(id, SIN_MODELO)).toBe(false);
+
+      expect(await repo.filaPorId(id)).toMatchObject({ clasificacion: 'complemento', motivo: 'detalle_util' });
+      const sql = await db();
+      const [fila] = await sql`SELECT clasificacion_confianza, clasificacion_modelo, clasificado_en FROM respuesta_agente WHERE id = ${id}`;
+      expect(fila!.clasificacion_confianza).toBeCloseTo(0.8);
+      expect(fila!.clasificacion_modelo).toBe('typesafe/jev-1.16');
+      expect(fila!.clasificado_en).toBeInstanceOf(Date);
+    });
+
+    test('guardarClasificacion: una pendiente no se clasifica', async () => {
+      const { id } = await registrarEnvio(envio('9204', { meliConnectionId: CLAS }));
+      expect(await repo.guardarClasificacion(id, SIN_MODELO)).toBe(false);
+    });
+
+    test('filasSinClasificar: solo revisadas sin clasificar, las más recientes primero, con cursor', async () => {
+      const vieja = await revisar('9211', 'aprobado', 'Sí, le va al Golf 94.', '2026-05-01');
+      const nueva = await revisar('9212', 'editado', 'Otra respuesta', '2026-05-03');
+      const hecha = await revisar('9213', 'aprobado', 'Sí, le va al Golf 94.', '2026-05-02');
+      await repo.guardarClasificacion(hecha, { clasificacion: 'aprobada', motivo: null, confianza: null, modelo: 'reglas' });
+      const { id: pendiente } = await registrarEnvio(envio('9214', { meliConnectionId: CLAS }));
+
+      const todas = await repo.filasSinClasificar(1000);
+      const ids = todas.map((f) => f.id);
+      expect(ids).toContain(nueva);
+      expect(ids).toContain(vieja);
+      expect(ids).not.toContain(hecha);
+      expect(ids).not.toContain(pendiente);
+      expect(ids.indexOf(nueva)).toBeLessThan(ids.indexOf(vieja));
+      expect(todas.every((f) => f.status !== 'pendiente' && !f.clasificacion)).toBe(true);
+
+      const primera = await repo.filasSinClasificar(1);
+      const resto = await repo.filasSinClasificar(1000, { revisadoEn: primera[0]!.revisadoEn!, id: primera[0]!.id });
+      expect([primera[0]!.id, ...resto.map((f) => f.id)]).toEqual(ids);
+    });
+
+    test('barrido: clasifica por reglas las revisadas, sin clave deja las ediciones grandes, y es idempotente', async () => {
+      const aprobada = await revisar('9221', 'aprobado', 'Sí, le va al Golf 94.', '2026-06-01');
+      const forma = await revisar('9222', 'editado', 'Hola. Sí, le va al Golf 94. Saludos, Repuestos Roma', '2026-06-02');
+      const retoque = await revisar('9223', 'editado', 'Sí, le va al Golf 95.', '2026-06-03');
+      const grande = await revisar('9224', 'editado', 'No, no le va. Necesita el modelo con aire acondicionado y direccion.', '2026-06-04');
+      const { id: pendiente } = await registrarEnvio(envio('9225', { meliConnectionId: CLAS }));
+
+      const r = await barrerSinClasificar();
+      expect(r).toMatchObject({ cortado: false, fallos: 0 });
+      expect(r!.reglas).toBeGreaterThanOrEqual(3);
+      const clase = async (id: string) => (await repo.filaPorId(id))!.clasificacion;
+      expect(await clase(aprobada)).toBe('aprobada');
+      expect(await clase(forma)).toBe('forma');
+      expect(await clase(retoque)).toBe('retoque_menor');
+      expect(await clase(grande)).toBeNull(); // sin OPENROUTER_API_KEY
+      expect(await clase(pendiente)).toBeNull();
+
+      const sql = await db();
+      const [{ modelo }] = await sql`SELECT clasificacion_modelo AS modelo FROM respuesta_agente WHERE id = ${forma}`;
+      expect(modelo).toBe('reglas');
+
+      const otra = await barrerSinClasificar();
+      expect(otra!.reglas).toBe(0);
+    });
+
+    test('barrido: con el lock tomado por otro proceso no hace nada', async () => {
+      const sql = await db();
+      const otro = await sql.reserve();
+      try {
+        await otro`SELECT pg_advisory_lock(727275)`;
+        expect(await barrerSinClasificar()).toBeNull();
+      } finally {
+        await otro`SELECT pg_advisory_unlock(727275)`;
+        otro.release();
+      }
+    });
+
+    test('clasificarFila: si otro ya clasificó la fila, no la pisa', async () => {
+      const id = await revisar('9231', 'aprobado', 'Sí, le va al Golf 94.', '2026-06-05');
+      const vieja = (await repo.filaPorId(id))!; // todavía sin clasificar cuando se leyó
+      await repo.guardarClasificacion(id, { clasificacion: 'contenido', motivo: 'falto_pedir_dato', confianza: 0.6, modelo: 'typesafe/jev-1.16' });
+      expect(await clasificarFila(vieja)).toBe('ya_clasificada');
+      expect((await repo.filaPorId(id))!.clasificacion).toBe('contenido');
     });
   });
 });

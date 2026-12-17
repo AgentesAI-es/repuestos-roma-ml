@@ -18,8 +18,12 @@ vi.mock('./revision-db', () => ({
   }),
 }));
 
+// La clasificación va en segundo plano: acá solo se mira que se dispare y que no afecte.
+vi.mock('./clasificador', () => ({ clasificarFila: vi.fn(async () => 'reglas') }));
+
 const { decidirRevision, extraerPublicacionId, parsearQuestionId, resolverRevision } = await import('./revision');
 const repo = await import('./revision-db');
+const { clasificarFila } = await import('./clasificador');
 
 beforeEach(() => {
   fila = {
@@ -280,4 +284,35 @@ test('un link markdown en la respuesta no bloquea la aprobación', async () => {
   fila.respuestaPropuesta = 'Mirá [la ficha](https://ml.com/x).';
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 1 }));
   await expect(resolverRevision(fila.id, 'Juan')).resolves.toMatchObject({ status: 'aprobado' });
+});
+
+test('clasificación: después de resolver se clasifica la fila devuelta, sin esperarla', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ id: 776 }));
+  let termina!: () => void;
+  vi.mocked(clasificarFila).mockImplementationOnce(() => new Promise((r) => (termina = () => r('reglas'))));
+  const r = await resolverRevision(fila.id, 'Juan'); // vuelve aunque la clasificación siga en curso
+  expect(r.status).toBe('aprobado');
+  await vi.waitFor(() => expect(clasificarFila).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(clasificarFila).mock.calls[0]![0]).toMatchObject({ id: fila.id, status: 'aprobado' });
+  termina();
+});
+
+test('clasificación: si falla (rechaza o tira), resolverRevision igual devuelve la fila', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ id: 776 }));
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(clasificarFila).mockRejectedValueOnce(new Error('Jev caído'));
+  expect(await resolverRevision(fila.id, 'Juan')).toMatchObject({ status: 'aprobado' });
+
+  fila.status = 'pendiente';
+  vi.mocked(clasificarFila).mockImplementationOnce(() => {
+    throw new Error('explotó en sincrónico');
+  });
+  expect(await resolverRevision(fila.id, 'Juan')).toMatchObject({ status: 'aprobado' });
+  await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2));
+});
+
+test('clasificación: si la publicación falla (vuelve a pendiente) no se clasifica', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('boom', { status: 500 }));
+  await expect(resolverRevision(fila.id, 'Juan')).rejects.toBeDefined();
+  expect(clasificarFila).not.toHaveBeenCalled();
 });

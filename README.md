@@ -100,6 +100,10 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `DATABASE_URL`        | La arma el compose con lo anterior. En `npm run dev`, cargarla a mano. Vacía = panel sin datos del agente |
 | `TOOL_API_KEY`        | Key que manda el framework del agente a `/api/tool-execution` (`x-api-key` o `?apiKey=`). Vacía = tools deshabilitadas (503) |
 | `MCP_API_KEY`         | Clave del MCP `/mcp` (`Authorization: Bearer <clave>`). Separada de `TOOL_API_KEY`. Vacía = MCP deshabilitado (503) |
+| `OPENROUTER_API_KEY`  | Clave de OpenRouter para el clasificador de ediciones (Jev). Opcional: sin ella solo se clasifica lo que resuelven las reglas (ver [Clasificador](#clasificador-de-ediciones)) |
+| `OPENROUTER_URL`      | Base de OpenRouter (default `https://openrouter.ai`; la barra final se ignora). El pedido va a `<URL>/api/v1/decisions` |
+| `OPENROUTER_TIMEOUT_MS` | Timeout del pedido al modelo (default `5000`)                  |
+| `JEV_MODEL`           | Modelo de Jev (default `typesafe/jev-1.16`, fijo a una versión; `typesafe/jev-latest` seguiría la última) |
 | `CHATWOOT_URL`        | URL de Chatwoot: desde donde se embebe el panel y a donde van las respuestas y notas |
 | `CHATWOOT_ADMIN_TOKEN` | Token de usuario de Chatwoot: "Responder" lo usa para encontrar la conversación y dejar la nota privada (solo con `ML_RESPUESTA_PUBLICA=false`) |
 | `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita solo con `ML_RESPUESTA_PUBLICA=false` (la nota privada) |
@@ -232,6 +236,24 @@ Desde la bandeja, **Estadísticas** abre un gráfico de barras apiladas (Chart.j
 
 Usa la cuenta (`?connection=`); con más de una conectada, el selector ofrece **Todas las cuentas** (`?connection=todas`), que suma cards, gráfico y pendientes de todas (el tiempo de revisión se calcula sobre las respuestas juntas; no entran las cuentas ya desconectadas). Sin parámetro sigue la cuenta por defecto. Usa el mismo rango Desde/Hasta que la bandeja (15 días por defecto, "Quitar fechas" = todo), aplicado a la fecha de revisión. Sale solo de `respuesta_agente`: lo que se respondió directo en Mercado Libre no cuenta. Sin `DATABASE_URL` la página lo avisa y no muestra datos.
 
+## Clasificador de ediciones
+
+Cada respuesta revisada se clasifica (columnas `clasificacion`, `motivo`, `clasificacion_confianza`, `clasificacion_modelo` y `clasificado_en` de `respuesta_agente`, migración `0003_clasificacion`; null = sin clasificar):
+
+| `clasificacion` | Qué hizo la persona |
+| --------------- | ------------------- |
+| `aprobada`      | Aprobada sin cambios |
+| `forma`         | Solo forma (saludo, cierre, firma, puntuación, mayúsculas o acentos) |
+| `retoque_menor` | Retocó en hasta 3 palabras |
+| `complemento`   | El asesor agregó información útil |
+| `contenido`     | El asesor ajustó el contenido |
+
+**Utilizable** = `aprobada`, `forma` o `retoque_menor` (como el informe: el `complemento` no cuenta). Para `complemento` y `contenido` el modelo también elige un `motivo`: `dato_marcado`, `pidio_dato_innecesario`, `falto_pedir_dato`, `detalle_util` o `stock_publicacion_tecnica`.
+
+- **Reglas (sin modelo).** Se comparan las dos versiones sin saludo inicial, cierre ni firma, sin puntuación, mayúsculas ni acentos: iguales = `forma`; hasta 3 palabras de diferencia (distancia de Levenshtein por palabra: sustituir, agregar o quitar una palabra cuenta 1) = `retoque_menor`. `clasificacion_modelo` queda en `reglas`.
+- **Modelo.** Lo que tiene más de 3 palabras de diferencia lo decide Jev (TypeSafe) por la API de Decisions de OpenRouter (`POST <OPENROUTER_URL>/api/v1/decisions`, `Authorization: Bearer <OPENROUTER_API_KEY>`): un pedido por fila con dos preguntas Choice en paralelo (`resultado`: complemento o contenido; `motivo`) y como estado la pregunta del comprador (de ML; `null` si falla), la respuesta del agente y la final. Se guarda la confianza de `resultado` y el `model` que devolvió la respuesta (o `JEV_MODEL`). Una negativa (`refusal`), una respuesta faltante o con otro tipo, un error HTTP o un timeout dejan la fila sin clasificar: nunca se adivina. La clave nunca se imprime.
+- **Cuándo corre.** Al aprobar o editar en el panel, en segundo plano (no demora ni afecta la respuesta). Y un **barrido** de las revisadas sin clasificar (las más recientes primero, en lotes, de a 4 a la vez) que arranca una vez por proceso, en segundo plano, apenas terminan las migraciones; así el primer despliegue hace el backfill. Un advisory lock evita que dos réplicas barran a la vez, corta tras 5 fallos seguidos del modelo y loguea los conteos. Sin `OPENROUTER_API_KEY` igual clasifica las de reglas y deja el resto para el próximo arranque con clave. Nunca pisa una clasificación existente (`UPDATE ... WHERE clasificacion IS NULL`).
+
 ## MCP de respuestas revisadas (`/mcp`)
 
 Servidor MCP remoto (Streamable HTTP, sin sesión) con las respuestas del agente que una persona **aprobó o editó**, junto con el texto de la pregunta y el título de la publicación (pedidos a ML con caché). Sirve para mejorar al agente que responde: las **editadas** (`editada: true`) muestran qué corrigió una persona. Las `pendiente` nunca se exponen.
@@ -281,9 +303,13 @@ Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin
   "editada": true,
   "revisado_por": "Ana",
   "revisado_en": "2026-01-02T10:00:00.000Z",
-  "meli_connection_id": 8
+  "meli_connection_id": 8,
+  "clasificacion": "complemento",
+  "motivo": "detalle_util"
 }
 ```
+
+`clasificacion` y `motivo` salen del [clasificador](#clasificador-de-ediciones) (`null` si todavía no se clasificó o, el motivo, si no aplica).
 
 Si ML falla para una fila, esa fila vuelve igual con `pregunta: null` y `publicacion: null`.
 
@@ -310,6 +336,8 @@ Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin
   "revisado_en": "2026-01-02T10:00:00.000Z",
   "revisado_por": "Ana",
   "meli_connection_id": 8,
+  "clasificacion": "complemento",
+  "motivo": "detalle_util",
   "fragmentos": {
     "respuesta_agente": "…tenemos la correa Poly-V 6PK para ese modelo…",
     "respuesta_final": null
@@ -327,6 +355,8 @@ src/
   lib/agent-responses.ts   estados del agente para las vistas (desde la base)
   lib/server/db.ts         Postgres + migraciones
   lib/server/revision.ts   reglas de la cola: registrar, decidir, resolver (+ revision-db.ts, las consultas)
+  lib/clasificacion.ts     reglas puras del clasificador (forma, retoque menor, utilizable)
+  lib/server/clasificador.ts  clasifica al revisar + barrido (jev.ts: cliente de Jev vía OpenRouter)
   lib/server/chatwoot.ts   mensajes y notas en Chatwoot
   lib/server/tools/        tools del agente (enviar_respuesta)
   pages/api/tool-execution.ts  endpoint de las tools (TOOL_API_KEY)
