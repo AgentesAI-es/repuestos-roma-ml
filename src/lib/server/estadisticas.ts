@@ -4,7 +4,7 @@
  * que se dieron directo en ML no pasan por esta tabla y no cuentan.
  */
 import { db } from './db';
-import type { DiaRevisado } from '../estadisticas';
+import type { DiaRevisado, FilaResultado } from '../estadisticas';
 
 export interface EstadisticasRevision {
   /** Solo los días con revisiones, en orden; `completarDias` rellena el resto. */
@@ -42,4 +42,55 @@ export async function estadisticasDeRevision(
   ]);
   // Con varias cuentas, promedio y mediana salen de todas las filas juntas, no de promediar por cuenta.
   return { dias, tiempoPromedioMs: tiempos.promedio, tiempoMedianoMs: tiempos.mediana };
+}
+
+/**
+ * Cuántas de las revisadas el agente marcó como lista para publicar
+ * (`revision_pedida = false`) y cuántas para revisar (`true`), sobre las mismas
+ * filas y el mismo rango que `estadisticasDeRevision`. Las de antes de la
+ * migración 0002 (null) no cuentan.
+ */
+export async function marcaDelAgente(
+  meliConnectionIds: number[],
+  { desde, hasta }: { desde?: Date; hasta?: Date },
+): Promise<{ lista: number; aRevisar: number }> {
+  if (meliConnectionIds.length === 0) return { lista: 0, aRevisar: 0 };
+  const sql = await db();
+  const [fila] = await sql<{ lista: number; aRevisar: number }[]>`
+    SELECT
+      count(*) FILTER (WHERE revision_pedida = false)::int AS lista,
+      count(*) FILTER (WHERE revision_pedida = true)::int AS "aRevisar"
+    FROM respuesta_agente
+    WHERE meli_connection_id IN ${sql(meliConnectionIds)}
+      AND status IN ('aprobado', 'editado')
+      AND revisado_en IS NOT NULL
+      ${desde ? sql`AND revisado_en >= ${desde}` : sql``}
+      ${hasta ? sql`AND revisado_en <= ${hasta}` : sql``}`;
+  return fila;
+}
+
+/**
+ * Las revisadas del rango agrupadas por semana (lunes, hora AR), clasificación, motivo y
+ * marca del agente: un solo agregado, mismas filas, cuentas y rango que
+ * `estadisticasDeRevision`. `clasificacion` null = sin clasificar. El armado de %,
+ * semanas vacías y veredicto está en `lib/estadisticas.ts`.
+ */
+export async function filasDeResultado(
+  meliConnectionIds: number[],
+  { desde, hasta }: { desde?: Date; hasta?: Date },
+): Promise<FilaResultado[]> {
+  if (meliConnectionIds.length === 0) return [];
+  const sql = await db();
+  // date_trunc('week') arranca en lunes; sobre la hora AR (UTC-3 fijo), así el domingo 23:30 AR
+  // es de la semana que termina y el lunes 00:30 AR de la que empieza.
+  return sql<FilaResultado[]>`
+    SELECT to_char(date_trunc('week', revisado_en AT TIME ZONE 'UTC' - interval '3 hours'), 'YYYY-MM-DD') AS semana,
+      clasificacion, motivo, revision_pedida AS "revisionPedida", count(*)::int AS n
+    FROM respuesta_agente
+    WHERE meli_connection_id IN ${sql(meliConnectionIds)}
+      AND status IN ('aprobado', 'editado')
+      AND revisado_en IS NOT NULL
+      ${desde ? sql`AND revisado_en >= ${desde}` : sql``}
+      ${hasta ? sql`AND revisado_en <= ${hasta}` : sql``}
+    GROUP BY 1, 2, 3, 4 ORDER BY 1`;
 }

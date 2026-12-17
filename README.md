@@ -100,6 +100,10 @@ Ver `.env.example`. Todas se leen **en runtime**: se cargan en el contenedor, no
 | `DATABASE_URL`        | La arma el compose con lo anterior. En `npm run dev`, cargarla a mano. Vacía = panel sin datos del agente |
 | `TOOL_API_KEY`        | Key que manda el framework del agente a `/api/tool-execution` (`x-api-key` o `?apiKey=`). Vacía = tools deshabilitadas (503) |
 | `MCP_API_KEY`         | Clave del MCP `/mcp` (`Authorization: Bearer <clave>`). Separada de `TOOL_API_KEY`. Vacía = MCP deshabilitado (503) |
+| `OPENROUTER_API_KEY`  | Clave de OpenRouter para el clasificador de ediciones (Jev). Opcional: sin ella solo se clasifica lo que resuelven las reglas (ver [Clasificador](#clasificador-de-ediciones)) |
+| `OPENROUTER_URL`      | Base de OpenRouter (default `https://openrouter.ai`; la barra final se ignora). El pedido va a `<URL>/api/v1/decisions` |
+| `OPENROUTER_TIMEOUT_MS` | Timeout del pedido al modelo (default `5000`)                  |
+| `JEV_MODEL`           | Modelo de Jev (default `typesafe/jev-1.16`, fijo a una versión; `typesafe/jev-latest` seguiría la última) |
 | `CHATWOOT_URL`        | URL de Chatwoot: desde donde se embebe el panel y a donde van las respuestas y notas |
 | `CHATWOOT_ADMIN_TOKEN` | Token de usuario de Chatwoot: "Responder" lo usa para encontrar la conversación y dejar la nota privada (solo con `ML_RESPUESTA_PUBLICA=false`) |
 | `CHATWOOT_BOT_TOKEN`  | Token del bot de Chatwoot. La tool usa el `bot_key` del contexto si está vacío; aprobar/editar lo necesita solo con `ML_RESPUESTA_PUBLICA=false` (la nota privada) |
@@ -186,6 +190,7 @@ respuesta_propuesta  lo que propuso el agente; no se toca nunca
 respuesta_enviada    null si pendiente; la propuesta si aprobado; el texto corregido si editado
 status             pendiente -> aprobado | editado
 cw_account_id / cw_conversation_id / cw_message_id   la nota del agente en Chatwoot
+revision_pedida     lo que pidió el agente en enviar_respuesta, antes de FORZAR_REVISION: true = a revisar, false = lista para publicar; null = sin dato (filas anteriores a la migración 0002, sin backfill). Se pisa mientras la fila está pendiente
 revisado_por / revisado_en / actualizado_en
 ```
 
@@ -227,9 +232,37 @@ El detalle de la pregunta es una conversación: las preguntas anteriores del com
 
 ## Estadísticas (`/estadisticas`)
 
-Desde la bandeja, **Estadísticas** abre un gráfico de barras apiladas (Chart.js, cargado solo en esa página) con las respuestas del agente revisadas por día: **aprobadas directo** (`aprobado`) y **editadas** (`editado`). El día es el de `revisado_en` en hora de Argentina; los días sin revisiones aparecen en 0. Una tercera serie gris, **pendientes**, suma las propuestas que todavía esperan revisión (las mismas que cuenta "pendientes ahora": solo las que ML sigue teniendo sin responder, sin las respondidas ni las cerradas, eliminadas o en revisión), en el día en que el agente las propuso (`creado_en`, hora de Argentina) y dentro de Desde/Hasta; no entran en las cards de revisadas ni en el % editadas. Arriba, cards con el total revisado, aprobadas, editadas, % editadas, **pendientes ahora** (el mismo conteo que "En revisión", sin rango) y el **tiempo de revisión** (mediana y promedio de `creado_en` → `revisado_en`).
+Desde la bandeja, **Estadísticas** abre un gráfico de barras apiladas (Chart.js, cargado solo en esa página) con las respuestas del agente revisadas por día: **aprobadas directo** (`aprobado`) y **editadas** (`editado`). El día es el de `revisado_en` en hora de Argentina; los días sin revisiones aparecen en 0. Una tercera serie gris, **pendientes**, suma las propuestas que todavía esperan revisión (las mismas que cuenta "pendientes ahora": solo las que ML sigue teniendo sin responder, sin las respondidas ni las cerradas, eliminadas o en revisión), en el día en que el agente las propuso (`creado_en`, hora de Argentina) y dentro de Desde/Hasta; no entran en las cards de revisadas ni en los %. Arriba, cards con el total revisado, **aprobadas directo** y **editadas** (cada una con su cantidad y, debajo, su % de las revisadas, en es-AR con 1 decimal máximo; "—" sin revisadas), **pendientes ahora** (el mismo conteo que "En revisión", sin rango) y el **tiempo de revisión** (mediana y promedio de `creado_en` → `revisado_en`). Una card más, **marca del agente**, muestra el % que el agente marcó como **Lista para publicar** (`revision_pedida = false`) y debajo el % **A revisar**, sobre las revisadas del rango que tienen marca ("A revisar 22 % · sobre 290 con marca"); las filas anteriores a la migración (null) no cuentan y sin ninguna dice "Sin datos todavía".
 
 Usa la cuenta (`?connection=`); con más de una conectada, el selector ofrece **Todas las cuentas** (`?connection=todas`), que suma cards, gráfico y pendientes de todas (el tiempo de revisión se calcula sobre las respuestas juntas; no entran las cuentas ya desconectadas). Sin parámetro sigue la cuenta por defecto. Usa el mismo rango Desde/Hasta que la bandeja (15 días por defecto, "Quitar fechas" = todo), aplicado a la fecha de revisión. Sale solo de `respuesta_agente`: lo que se respondió directo en Mercado Libre no cuenta. Sin `DATABASE_URL` la página lo avisa y no muestra datos.
+
+### ¿Listo para publicación directa?
+
+Debajo del gráfico por día, un gráfico de líneas **por semana** (lunes a domingo, hora de Argentina; semanas sin datos quedan como hueco) con dos series: **Utilizables (todas)** (% de las revisadas clasificadas) y **Utilizables entre las marcadas listas** (% de las que el agente marcó "Lista para publicar", `revision_pedida = false`). Eje 0–100 %, banda sombreada **85–90 %** (el objetivo del informe) y línea punteada en la **meta del 90 %**; el tooltip muestra el % y el `n` de cada semana.
+
+- **Regla** (constantes `META = 90`, `BANDA_MIN = 85` y `MIN_MUESTRA = 30` en `src/lib/estadisticas.ts`): "Meta: 90 % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos 30 en la semana." La línea de arriba del gráfico evalúa la **última semana completa** (ya terminada y entera dentro de Desde/Hasta): **Listo** con ≥ 90 % y ≥ 30 marcadas listas; **Todavía no** con la brecha en puntos si hay muestra y no llega; **Sin datos suficientes** con menos de 30 marcadas listas o sin semana completa. Es informativo: no cambia `FORZAR_REVISION` ni habilita nada.
+- **Utilizable** = aprobada sin cambios, solo forma o retoque menor (el complemento no cuenta, como el informe).
+- **Las respuestas sin clasificar se excluyen** de todos los %, de las semanas y del veredicto; se cuentan aparte como "Sin clasificar". Sin ninguna clasificada la página dice "Todavía no hay respuestas clasificadas".
+- **Resultado de las revisadas**: tabla con las 5 categorías (con los nombres del informe), **Utilizables** (cantidad y % de las clasificadas) y **Sin clasificar**. **Motivos de los ajustes**: tabla con los 5 motivos del informe y su % sobre las filas que tienen motivo.
+- Sale de una sola consulta agregada (`filasDeResultado`, `src/lib/server/estadisticas.ts`) sobre las mismas filas, cuentas y rango Desde/Hasta que las cards; la semana se calcula sobre `revisado_en` en UTC-3.
+
+## Clasificador de ediciones
+
+Cada respuesta revisada se clasifica (columnas `clasificacion`, `motivo`, `clasificacion_confianza`, `clasificacion_modelo` y `clasificado_en` de `respuesta_agente`, migración `0003_clasificacion`; null = sin clasificar):
+
+| `clasificacion` | Qué hizo la persona |
+| --------------- | ------------------- |
+| `aprobada`      | Aprobada sin cambios |
+| `forma`         | Solo forma (saludo, cierre, firma, puntuación, mayúsculas o acentos) |
+| `retoque_menor` | Retocó en hasta 3 palabras |
+| `complemento`   | El asesor agregó información útil |
+| `contenido`     | El asesor ajustó el contenido |
+
+**Utilizable** = `aprobada`, `forma` o `retoque_menor` (como el informe: el `complemento` no cuenta). El `motivo` solo se guarda para `complemento` y `contenido`: `complemento` siempre es `detalle_util` (por regla); `contenido` es `dato_marcado` (por regla, ver abajo) o uno de `pidio_dato_innecesario`, `falto_pedir_dato` o `stock_publicacion_tecnica` (lo elige el modelo).
+
+- **Reglas (sin modelo), en este orden.** (1) Aprobada sin cambios = `aprobada`. (2) Si la propuesta del agente tiene marcadores `[..]` (el mismo detector que bloquea aprobar, `src/lib/marcadores.ts`) y se editó = `contenido` con motivo `dato_marcado`, sin importar cuánto se editó ("si el agente pone placeholders es porque falta un dato"). (3) Se comparan las dos versiones sin saludo inicial, cierre ni firma, sin puntuación, mayúsculas ni acentos: iguales = `forma`. (4) Hasta 3 palabras de diferencia (distancia de Levenshtein por palabra: sustituir, agregar o quitar una palabra cuenta 1) = `retoque_menor`. `clasificacion_modelo` queda en `reglas`.
+- **Modelo.** Lo que tiene más de 3 palabras de diferencia (y no tenía marcadores) lo decide Jev (TypeSafe) por la API de Decisions de OpenRouter (`POST <OPENROUTER_URL>/api/v1/decisions`, `Authorization: Bearer <OPENROUTER_API_KEY>`): un pedido por fila con dos preguntas Choice en paralelo (`resultado`: complemento o contenido; `motivo`: solo los 3 motivos que no se deciden por regla). Si `resultado` es `complemento`, el motivo es `detalle_util` por regla (se ignora la respuesta de `motivo`); si es `contenido`, se usa el motivo de Jev, y si ese motivo falta o es inválido la fila queda sin clasificar y como estado la pregunta del comprador (de ML; `null` si falla), la respuesta del agente y la final. Se guarda la confianza de `resultado` y el `model` que devolvió la respuesta (o `JEV_MODEL`). Una negativa (`refusal`), una respuesta faltante o con otro tipo, un error HTTP o un timeout dejan la fila sin clasificar: nunca se adivina. La clave nunca se imprime.
+- **Cuándo corre.** Al aprobar o editar en el panel, en segundo plano (no demora ni afecta la respuesta). Y un **barrido** de las revisadas sin clasificar (las más recientes primero, en lotes, de a 4 a la vez) que arranca una vez por proceso, en segundo plano, apenas terminan las migraciones; así el primer despliegue hace el backfill. Un advisory lock evita que dos réplicas barran a la vez, corta tras 5 fallos seguidos del modelo y loguea los conteos. Sin `OPENROUTER_API_KEY` igual clasifica las de reglas y deja el resto para el próximo arranque con clave. Nunca pisa una clasificación existente (`UPDATE ... WHERE clasificacion IS NULL`).
 
 ## MCP de respuestas revisadas (`/mcp`)
 
@@ -280,9 +313,13 @@ Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin
   "editada": true,
   "revisado_por": "Ana",
   "revisado_en": "2026-01-02T10:00:00.000Z",
-  "meli_connection_id": 8
+  "meli_connection_id": 8,
+  "clasificacion": "complemento",
+  "motivo": "detalle_util"
 }
 ```
+
+`clasificacion` y `motivo` salen del [clasificador](#clasificador-de-ediciones) (`null` si todavía no se clasificó o, el motivo, si no aplica).
 
 Si ML falla para una fila, esa fila vuelve igual con `pregunta: null` y `publicacion: null`.
 
@@ -309,6 +346,8 @@ Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin
   "revisado_en": "2026-01-02T10:00:00.000Z",
   "revisado_por": "Ana",
   "meli_connection_id": 8,
+  "clasificacion": "complemento",
+  "motivo": "detalle_util",
   "fragmentos": {
     "respuesta_agente": "…tenemos la correa Poly-V 6PK para ese modelo…",
     "respuesta_final": null
@@ -326,6 +365,8 @@ src/
   lib/agent-responses.ts   estados del agente para las vistas (desde la base)
   lib/server/db.ts         Postgres + migraciones
   lib/server/revision.ts   reglas de la cola: registrar, decidir, resolver (+ revision-db.ts, las consultas)
+  lib/clasificacion.ts     reglas puras del clasificador (marcadores, forma, retoque menor, utilizable)
+  lib/server/clasificador.ts  clasifica al revisar + barrido (jev.ts: cliente de Jev vía OpenRouter)
   lib/server/chatwoot.ts   mensajes y notas en Chatwoot
   lib/server/tools/        tools del agente (enviar_respuesta)
   pages/api/tool-execution.ts  endpoint de las tools (TOOL_API_KEY)

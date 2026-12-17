@@ -126,6 +126,7 @@ test('con revisión registra: question_id sin prefijo, publicación y mensaje', 
     cwConversationId: 6459,
     cwMessageId: 46816,
     meliConnectionId: 8,
+    revisionPedida: true,
   });
   expect(r).toMatchObject({ registroId: 'fila-1' });
 });
@@ -190,6 +191,19 @@ Sí, le va.`);
   expect(registro).toHaveBeenCalledWith(expect.objectContaining({ questionId: '13662962403', respuestaPropuesta: 'Sí, le va.' }));
   expect(r).toMatchObject({ registroId: 'fila-1', enviadoComo: 'nota_privada' });
   expect(r.motivo).toBe('Todas las respuestas pasan por revisión: quedó como nota privada para el equipo.');
+});
+
+test('guarda la marca que pidió el agente, antes de FORZAR_REVISION: revision false -> false', async () => {
+  setEnv({ FORZAR_REVISION: true, ML_RESPUESTA_PUBLICA: true });
+  mockChatwoot();
+  await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí, le va.', revision: false }, context });
+  expect(registro).toHaveBeenCalledWith(expect.objectContaining({ revisionPedida: false }));
+});
+
+test('guarda la marca que pidió el agente: revision true -> true', async () => {
+  mockChatwoot();
+  await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí, le va.', revision: true }, context });
+  expect(registro).toHaveBeenCalledWith(expect.objectContaining({ revisionPedida: true }));
 });
 
 // --- El endpoint ---

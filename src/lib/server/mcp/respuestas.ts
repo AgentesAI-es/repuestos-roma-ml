@@ -1,5 +1,6 @@
 import { dayToIso } from '../../format';
 import { getQuestionCacheada } from '../ml-cache';
+import type { Clasificacion, Motivo } from '../../clasificacion';
 import type { RevisionStatus } from '../../types';
 import { buscarRespuestas, listarRespuestas, type FilaRevision } from '../revision-db';
 import { fragmento, normalizar } from './busqueda';
@@ -18,6 +19,10 @@ export interface RespuestaRevisada {
   revisado_por: string | null;
   revisado_en: string | null;
   meli_connection_id: number | null;
+  /** Qué hizo quien revisó: aprobada, forma, retoque_menor, complemento o contenido. null = sin clasificar. */
+  clasificacion: Clasificacion | null;
+  /** Motivo del ajuste de contenido (solo complemento/contenido clasificados por el modelo). */
+  motivo: Motivo | null;
 }
 
 export interface FiltroRevisadas {
@@ -54,6 +59,8 @@ async function enriquecer(filas: FilaRevision[]): Promise<RespuestaRevisada[]> {
       revisado_por: f.revisadoPor,
       revisado_en: f.revisadoEn?.toISOString() ?? null,
       meli_connection_id: f.meliConnectionId,
+      clasificacion: f.clasificacion ?? null,
+      motivo: f.motivo ?? null,
     };
   });
 }
@@ -120,6 +127,8 @@ export async function buscarRevisadas(filtro: FiltroBusqueda) {
     revisado_en: f.revisadoEn?.toISOString() ?? null,
     revisado_por: f.revisadoPor,
     meli_connection_id: f.meliConnectionId,
+    clasificacion: f.clasificacion ?? null,
+    motivo: f.motivo ?? null,
     fragmentos: {
       respuesta_agente: fragmento(f.respuestaPropuesta, q),
       respuesta_final: fragmento(f.respuestaEnviada, q),

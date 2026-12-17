@@ -13,8 +13,9 @@ vi.mock('astro:env/server', () => import('../../../test/env'));
 const { db } = await import('./db');
 const repo = await import('./revision-db');
 const { registrarEnvio } = await import('./revision');
-const { estadisticasDeRevision } = await import('./estadisticas');
+const { estadisticasDeRevision, filasDeResultado, marcaDelAgente } = await import('./estadisticas');
 const { normalizar } = await import('./mcp/busqueda');
+const { barrerSinClasificar, clasificarFila } = await import('./clasificador');
 
 const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): NuevoEnvio => ({
   questionId,
@@ -24,6 +25,7 @@ const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): Nuev
   cwConversationId: 6459,
   cwMessageId: 100,
   meliConnectionId: 8,
+  revisionPedida: true,
   ...extra,
 });
 
@@ -41,7 +43,11 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
   test('las migraciones quedan anotadas y no se repiten', async () => {
     const sql = await db();
     const hechas = await sql`SELECT nombre FROM _migraciones`;
-    expect(hechas.map((m) => m.nombre)).toEqual(['0001_respuesta_agente']);
+    expect(hechas.map((m) => m.nombre)).toEqual([
+      '0001_respuesta_agente',
+      '0002_revision_pedida',
+      '0003_clasificacion',
+    ]);
   });
 
   test('registrar: crea, y un reenvío de la misma pregunta pendiente la actualiza', async () => {
@@ -61,6 +67,30 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     });
     expect(fila!.creadoEn).toBeInstanceOf(Date);
     expect(fila!.actualizadoEn).toBeInstanceOf(Date);
+  });
+
+  test('revision_pedida: la columna existe, nullable, y el insert guarda lo que pidió el agente', async () => {
+    const sql = await db();
+    const [col] = await sql`
+      SELECT data_type, is_nullable FROM information_schema.columns
+      WHERE table_name = 'respuesta_agente' AND column_name = 'revision_pedida'`;
+    expect(col).toEqual({ data_type: 'boolean', is_nullable: 'YES' });
+
+    const a = await registrarEnvio(envio('1101', { revisionPedida: false }));
+    const b = await registrarEnvio(envio('1102', { revisionPedida: true }));
+    expect((await repo.filaPorId(a.id))!.revisionPedida).toBe(false);
+    expect((await repo.filaPorId(b.id))!.revisionPedida).toBe(true);
+  });
+
+  test('revision_pedida: un reenvío pendiente la pisa; una ya resuelta no se toca', async () => {
+    const { id } = await registrarEnvio(envio('1201', { revisionPedida: true }));
+    await registrarEnvio(envio('1201', { revisionPedida: false }));
+    expect((await repo.filaPorId(id))!.revisionPedida).toBe(false);
+
+    await repo.tomarPendiente(id, { status: 'aprobado', texto: 'Sí, le va.', revisadoPor: 'Ana', revisadoEn: new Date() });
+    const r = await registrarEnvio(envio('1201', { revisionPedida: true }));
+    expect(r.resultado).toBe('ya_resuelta');
+    expect((await repo.filaPorId(id))!.revisionPedida).toBe(false);
   });
 
   test('dos envíos simultáneos de la misma pregunta dejan una sola fila', async () => {
@@ -277,8 +307,202 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       expect(r.tiempoMedianoMs).toBe(2 * 3_600_000); // no el promedio de las medianas por cuenta
     });
 
+    test('marca del agente: cuenta lista / a revisar de las revisadas, sin las null, con el mismo rango', async () => {
+      const MARCA = 95;
+      const marcada = async (q: string, pedida: boolean | null, revisadaEn: string, status: 'aprobado' | 'editado' = 'aprobado') => {
+        const { id } = await registrarEnvio(envio(q, { meliConnectionId: MARCA, revisionPedida: true }));
+        const sql = await db();
+        // null = fila de antes del deploy: no hay forma de pedirlo por registrarEnvio.
+        await sql`UPDATE respuesta_agente SET revision_pedida = ${pedida} WHERE id = ${id}`;
+        await repo.tomarPendiente(id, { status, texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date(revisadaEn) });
+      };
+      await marcada('9101', false, '2026-03-01T15:00:00Z');
+      await marcada('9102', false, '2026-03-02T15:00:00Z', 'editado');
+      await marcada('9103', true, '2026-03-02T16:00:00Z');
+      await marcada('9104', null, '2026-03-02T17:00:00Z'); // sin dato: no cuenta
+      await registrarEnvio(envio('9105', { meliConnectionId: MARCA, revisionPedida: false })); // pendiente: no cuenta
+
+      expect(await marcaDelAgente([MARCA], {})).toEqual({ lista: 2, aRevisar: 1 });
+      expect(await marcaDelAgente([MARCA], { desde: new Date('2026-03-02T00:00:00Z') })).toEqual({ lista: 1, aRevisar: 1 });
+      expect(await marcaDelAgente([], {})).toEqual({ lista: 0, aRevisar: 0 });
+    });
+
+    test('filasDeResultado: semana (lunes AR), clasificación, motivo y marca; mismo rango y cuentas', async () => {
+      const RES = 97;
+      const hecha = async (q: string, revisadaEn: string, clasificacion: string | null, pedida: boolean | null, motivo: string | null = null) => {
+        const { id } = await registrarEnvio(envio(q, { meliConnectionId: RES }));
+        const sql = await db();
+        await sql`UPDATE respuesta_agente SET revision_pedida = ${pedida}, clasificacion = ${clasificacion}, motivo = ${motivo} WHERE id = ${id}`;
+        await repo.tomarPendiente(id, { status: 'editado', texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date(revisadaEn) });
+      };
+      // Domingo 2026-03-08 23:30 AR (ya lunes en UTC) -> semana del 02; lunes 09 00:30 AR -> semana del 09.
+      await hecha('9301', '2026-03-08T23:30:00-03:00', 'aprobada', false);
+      await hecha('9302', '2026-03-09T00:30:00-03:00', 'contenido', false, 'detalle_util');
+      await hecha('9303', '2026-03-09T00:30:00-03:00', 'contenido', false, 'detalle_util');
+      await hecha('9304', '2026-03-10T12:00:00-03:00', null, null); // sin clasificar
+      await hecha('9305', '2026-03-10T12:00:00-03:00', 'forma', true);
+      const { id: otra } = await registrarEnvio(envio('9306', { meliConnectionId: RES + 1 })); // otra cuenta
+      await repo.tomarPendiente(otra, { status: 'editado', texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date('2026-03-10T12:00:00-03:00') });
+      await registrarEnvio(envio('9307', { meliConnectionId: RES })); // pendiente: no cuenta
+
+      const orden = (r: { semana: string; clasificacion: string | null; motivo: string | null; revisionPedida: boolean | null; n: number }[]) =>
+        [...r].sort((a, b) => `${a.semana}${a.clasificacion}${a.revisionPedida}`.localeCompare(`${b.semana}${b.clasificacion}${b.revisionPedida}`));
+      expect(orden(await filasDeResultado([RES], {}))).toEqual(
+        orden([
+          { semana: '2026-03-02', clasificacion: 'aprobada', motivo: null, revisionPedida: false, n: 1 },
+          { semana: '2026-03-09', clasificacion: 'contenido', motivo: 'detalle_util', revisionPedida: false, n: 2 },
+          { semana: '2026-03-09', clasificacion: null, motivo: null, revisionPedida: null, n: 1 },
+          { semana: '2026-03-09', clasificacion: 'forma', motivo: null, revisionPedida: true, n: 1 },
+        ]),
+      );
+      // Mismo rango que las otras consultas: Desde el lunes 09 AR deja afuera el domingo.
+      const desde = await filasDeResultado([RES], { desde: new Date('2026-03-09T00:00:00-03:00') });
+      expect(desde.reduce((n, x) => n + x.n, 0)).toBe(4);
+      expect(desde.every((x) => x.semana === '2026-03-09')).toBe(true);
+      // Varias cuentas suman (la otra cuenta tiene 1 sin clasificar).
+      expect((await filasDeResultado([RES, RES + 1], {})).reduce((n, x) => n + x.n, 0)).toBe(6);
+      expect(await filasDeResultado([], {})).toEqual([]);
+    });
+
     test('lista de cuentas vacía: sin consultar, sin días y tiempos null', async () => {
       expect(await estadisticasDeRevision([], {})).toEqual({ dias: [], tiempoPromedioMs: null, tiempoMedianoMs: null });
+    });
+  });
+
+  describe('clasificación (migración 0003)', () => {
+    const CLAS = 66;
+    const revisar = async (
+      questionId: string,
+      status: 'aprobado' | 'editado',
+      enviada: string,
+      dia: string,
+      propuesta = 'Sí, le va al Golf 94.',
+    ) => {
+      const { id } = await registrarEnvio(envio(questionId, { meliConnectionId: CLAS, respuestaPropuesta: propuesta }));
+      await repo.tomarPendiente(id, { status, texto: enviada, revisadoPor: 'Ana', revisadoEn: new Date(`${dia}T12:00:00Z`) });
+      return id;
+    };
+    const SIN_MODELO = { clasificacion: 'forma', motivo: null, confianza: null, modelo: 'reglas' } as const;
+
+    test('las columnas existen, son nullable y arrancan en null', async () => {
+      const sql = await db();
+      const cols = await sql`
+        SELECT column_name, data_type, is_nullable FROM information_schema.columns
+        WHERE table_name = 'respuesta_agente' AND column_name IN
+          ('clasificacion', 'motivo', 'clasificacion_confianza', 'clasificacion_modelo', 'clasificado_en')
+        ORDER BY column_name`;
+      expect(cols.map((c) => [c.column_name, c.data_type, c.is_nullable])).toEqual([
+        ['clasificacion', 'text', 'YES'],
+        ['clasificacion_confianza', 'real', 'YES'],
+        ['clasificacion_modelo', 'text', 'YES'],
+        ['clasificado_en', 'timestamp with time zone', 'YES'],
+        ['motivo', 'text', 'YES'],
+      ]);
+      const id = await revisar('9201', 'aprobado', 'Sí, le va al Golf 94.', '2026-04-01');
+      expect(await repo.filaPorId(id)).toMatchObject({ clasificacion: null, motivo: null });
+    });
+
+    test('los CHECK rechazan clases y motivos desconocidos, y aceptan los válidos y null', async () => {
+      const sql = await db();
+      const id = await revisar('9202', 'aprobado', 'Sí, le va al Golf 94.', '2026-04-01');
+      await expect(sql`UPDATE respuesta_agente SET clasificacion = 'inventada' WHERE id = ${id}`).rejects.toThrow(/check/i);
+      await expect(sql`UPDATE respuesta_agente SET motivo = 'inventado' WHERE id = ${id}`).rejects.toThrow(/check/i);
+      for (const c of ['aprobada', 'forma', 'retoque_menor', 'complemento', 'contenido']) {
+        await sql`UPDATE respuesta_agente SET clasificacion = ${c} WHERE id = ${id}`;
+      }
+      for (const m of ['dato_marcado', 'pidio_dato_innecesario', 'falto_pedir_dato', 'detalle_util', 'stock_publicacion_tecnica']) {
+        await sql`UPDATE respuesta_agente SET motivo = ${m} WHERE id = ${id}`;
+      }
+      await sql`UPDATE respuesta_agente SET clasificacion = NULL, motivo = NULL WHERE id = ${id}`;
+      expect(await repo.filaPorId(id)).toMatchObject({ clasificacion: null, motivo: null });
+    });
+
+    test('guardarClasificacion: escribe una vez (WHERE clasificacion IS NULL) y nunca pisa', async () => {
+      const id = await revisar('9203', 'editado', 'Otra', '2026-04-01');
+      const primera = { clasificacion: 'complemento' as const, motivo: 'detalle_util' as const, confianza: 0.8, modelo: 'typesafe/jev-1.16' };
+      expect(await repo.guardarClasificacion(id, primera)).toBe(true);
+      expect(
+        await repo.guardarClasificacion(id, { clasificacion: 'contenido', motivo: 'falto_pedir_dato', confianza: 0.5, modelo: 'otro' }),
+      ).toBe(false);
+      expect(await repo.guardarClasificacion(id, SIN_MODELO)).toBe(false);
+
+      expect(await repo.filaPorId(id)).toMatchObject({ clasificacion: 'complemento', motivo: 'detalle_util' });
+      const sql = await db();
+      const [fila] = await sql`SELECT clasificacion_confianza, clasificacion_modelo, clasificado_en FROM respuesta_agente WHERE id = ${id}`;
+      expect(fila!.clasificacion_confianza).toBeCloseTo(0.8);
+      expect(fila!.clasificacion_modelo).toBe('typesafe/jev-1.16');
+      expect(fila!.clasificado_en).toBeInstanceOf(Date);
+    });
+
+    test('guardarClasificacion: una pendiente no se clasifica', async () => {
+      const { id } = await registrarEnvio(envio('9204', { meliConnectionId: CLAS }));
+      expect(await repo.guardarClasificacion(id, SIN_MODELO)).toBe(false);
+    });
+
+    test('filasSinClasificar: solo revisadas sin clasificar, las más recientes primero, con cursor', async () => {
+      const vieja = await revisar('9211', 'aprobado', 'Sí, le va al Golf 94.', '2026-05-01');
+      const nueva = await revisar('9212', 'editado', 'Otra respuesta', '2026-05-03');
+      const hecha = await revisar('9213', 'aprobado', 'Sí, le va al Golf 94.', '2026-05-02');
+      await repo.guardarClasificacion(hecha, { clasificacion: 'aprobada', motivo: null, confianza: null, modelo: 'reglas' });
+      const { id: pendiente } = await registrarEnvio(envio('9214', { meliConnectionId: CLAS }));
+
+      const todas = await repo.filasSinClasificar(1000);
+      const ids = todas.map((f) => f.id);
+      expect(ids).toContain(nueva);
+      expect(ids).toContain(vieja);
+      expect(ids).not.toContain(hecha);
+      expect(ids).not.toContain(pendiente);
+      expect(ids.indexOf(nueva)).toBeLessThan(ids.indexOf(vieja));
+      expect(todas.every((f) => f.status !== 'pendiente' && !f.clasificacion)).toBe(true);
+
+      const primera = await repo.filasSinClasificar(1);
+      const resto = await repo.filasSinClasificar(1000, { revisadoEn: primera[0]!.revisadoEn!, id: primera[0]!.id });
+      expect([primera[0]!.id, ...resto.map((f) => f.id)]).toEqual(ids);
+    });
+
+    test('barrido: clasifica por reglas las revisadas, sin clave deja las ediciones grandes, y es idempotente', async () => {
+      const aprobada = await revisar('9221', 'aprobado', 'Sí, le va al Golf 94.', '2026-06-01');
+      const forma = await revisar('9222', 'editado', 'Hola. Sí, le va al Golf 94. Saludos, Repuestos Roma', '2026-06-02');
+      const retoque = await revisar('9223', 'editado', 'Sí, le va al Golf 95.', '2026-06-03');
+      const grande = await revisar('9224', 'editado', 'No, no le va. Necesita el modelo con aire acondicionado y direccion.', '2026-06-04');
+      const { id: pendiente } = await registrarEnvio(envio('9225', { meliConnectionId: CLAS }));
+
+      const r = await barrerSinClasificar();
+      expect(r).toMatchObject({ cortado: false, fallos: 0 });
+      expect(r!.reglas).toBeGreaterThanOrEqual(3);
+      const clase = async (id: string) => (await repo.filaPorId(id))!.clasificacion;
+      expect(await clase(aprobada)).toBe('aprobada');
+      expect(await clase(forma)).toBe('forma');
+      expect(await clase(retoque)).toBe('retoque_menor');
+      expect(await clase(grande)).toBeNull(); // sin OPENROUTER_API_KEY
+      expect(await clase(pendiente)).toBeNull();
+
+      const sql = await db();
+      const [{ modelo }] = await sql`SELECT clasificacion_modelo AS modelo FROM respuesta_agente WHERE id = ${forma}`;
+      expect(modelo).toBe('reglas');
+
+      const otra = await barrerSinClasificar();
+      expect(otra!.reglas).toBe(0);
+    });
+
+    test('barrido: con el lock tomado por otro proceso no hace nada', async () => {
+      const sql = await db();
+      const otro = await sql.reserve();
+      try {
+        await otro`SELECT pg_advisory_lock(727275)`;
+        expect(await barrerSinClasificar()).toBeNull();
+      } finally {
+        await otro`SELECT pg_advisory_unlock(727275)`;
+        otro.release();
+      }
+    });
+
+    test('clasificarFila: si otro ya clasificó la fila, no la pisa', async () => {
+      const id = await revisar('9231', 'aprobado', 'Sí, le va al Golf 94.', '2026-06-05');
+      const vieja = (await repo.filaPorId(id))!; // todavía sin clasificar cuando se leyó
+      await repo.guardarClasificacion(id, { clasificacion: 'contenido', motivo: 'falto_pedir_dato', confianza: 0.6, modelo: 'typesafe/jev-1.16' });
+      expect(await clasificarFila(vieja)).toBe('ya_clasificada');
+      expect((await repo.filaPorId(id))!.clasificacion).toBe('contenido');
     });
   });
 });

@@ -50,6 +50,32 @@ const MIGRACIONES: { nombre: string; sql: string }[] = [
         ON respuesta_agente (publicacion_id, creado_en DESC);
     `,
   },
+  {
+    nombre: '0002_revision_pedida',
+    sql: `
+      -- Lo que pidió el agente en enviar_respuesta (antes de FORZAR_REVISION):
+      -- true = a revisar, false = lista para publicar. null = sin dato (filas
+      -- de antes de esta migración): no entra en los % de la marca del agente.
+      ALTER TABLE respuesta_agente ADD COLUMN revision_pedida boolean;
+    `,
+  },
+  {
+    nombre: '0003_clasificacion',
+    sql: `
+      -- Qué hizo la persona que revisó (ver src/lib/clasificacion.ts). Todo nullable:
+      -- null = sin clasificar (pendientes, y revisadas que el barrido aún no alcanzó).
+      ALTER TABLE respuesta_agente
+        ADD COLUMN clasificacion text
+          CHECK (clasificacion IN ('aprobada', 'forma', 'retoque_menor', 'complemento', 'contenido')),
+        -- Solo para complemento/contenido, y solo si lo decidió el modelo.
+        ADD COLUMN motivo text
+          CHECK (motivo IN ('dato_marcado', 'pidio_dato_innecesario', 'falto_pedir_dato', 'detalle_util', 'stock_publicacion_tecnica')),
+        ADD COLUMN clasificacion_confianza real,
+        -- 'reglas' (determinística) o el id del modelo (Jev).
+        ADD COLUMN clasificacion_modelo text,
+        ADD COLUMN clasificado_en timestamptz;
+    `,
+  },
 ];
 
 let cliente: Sql | null = null;
@@ -62,12 +88,27 @@ export async function db(): Promise<Sql> {
   if (!DATABASE_URL) throw new Error('DATABASE_URL no configurada');
   cliente ??= postgres(DATABASE_URL, { max: 5, onnotice: () => {} });
   // Si falla (base caída al arrancar), el próximo uso reintenta.
-  migrado ??= migrar(cliente).catch((err) => {
-    migrado = null;
-    throw err;
-  });
+  migrado ??= migrar(cliente)
+    .then(arrancarBarrido)
+    .catch((err) => {
+      migrado = null;
+      throw err;
+    });
   await migrado;
   return cliente;
+}
+
+/**
+ * El barrido que clasifica las revisadas viejas (ver `clasificador.ts`) arranca
+ * en segundo plano apenas las migraciones están aplicadas; `db()` no lo espera.
+ * Import dinámico: el clasificador usa `db()` (sin ciclo de módulos al cargar).
+ * En los tests (MODE=test) no arranca solo: lo llaman ellos.
+ */
+function arrancarBarrido() {
+  if (import.meta.env.MODE === 'test') return;
+  void import('./clasificador')
+    .then((m) => m.iniciarBarridoUnaVez())
+    .catch((err) => console.error('[clasificador] no pudo arrancar el barrido:', err instanceof Error ? err.message : err));
 }
 
 async function migrar(sql: Sql) {

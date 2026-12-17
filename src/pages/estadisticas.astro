@@ -2,11 +2,27 @@
 import Layout from '../layouts/Layout.astro';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import { pendingRows } from '../lib/agent-responses';
-import { completarDias, formatDuracion, pendientesPorDia, resumir, type RevisionesDia } from '../lib/estadisticas';
+import { ETIQUETAS_CLASIFICACION, ETIQUETAS_MOTIVO } from '../lib/clasificacion';
+import {
+  BANDA_MIN,
+  completarDias,
+  formatDuracion,
+  formatPct,
+  META,
+  MIN_MUESTRA,
+  pendientesPorDia,
+  resultadoRevisadas,
+  resumir,
+  resumirMarca,
+  semanasUtilizables,
+  veredicto,
+  type FilaResultado,
+  type RevisionesDia,
+} from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
-import { estadisticasDeRevision } from '../lib/server/estadisticas';
+import { estadisticasDeRevision, filasDeResultado, marcaDelAgente } from '../lib/server/estadisticas';
 import type { Connection } from '../lib/types';
 
 /**
@@ -30,6 +46,8 @@ let dias: RevisionesDia[] = [];
 let tiempoPromedioMs: number | null = null;
 let tiempoMedianoMs: number | null = null;
 let pendientes: number | null = null;
+let marcaCruda = { lista: 0, aRevisar: 0 };
+let filasResultado: FilaResultado[] = [];
 let error: string | null = null;
 const sinBase = !dbConfigurada();
 
@@ -39,11 +57,14 @@ try {
   connectionId = resolveConnectionId(connections, todas ? undefined : Number(params.get('connection')));
   if (connectionId && !sinBase) {
     const ids = todas ? connections.map((c) => c.id) : [connectionId];
-    const [stats, pends] = await Promise.all([
-      estadisticasDeRevision(ids, {
-        desde: from ? new Date(dayToIso(from)!) : undefined,
-        hasta: to ? new Date(dayToIso(to, true)!) : undefined,
-      }),
+    const rangoDb = {
+      desde: from ? new Date(dayToIso(from)!) : undefined,
+      hasta: to ? new Date(dayToIso(to, true)!) : undefined,
+    };
+    const [stats, marcaDb, filasDb, pends] = await Promise.all([
+      estadisticasDeRevision(ids, rangoDb),
+      marcaDelAgente(ids, rangoDb),
+      filasDeResultado(ids, rangoDb),
       Promise.all(ids.map((id) => pendingRows(id).catch(() => null))),
     ]);
     // Una cuenta que falla no tira la card: se suman las que respondieron; si ninguna, "—".
@@ -53,6 +74,8 @@ try {
     dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) }, pendientesPorDia(propuestas, { desde: from, hasta: to }));
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
     pendientes = pend;
+    marcaCruda = marcaDb;
+    filasResultado = filasDb;
   }
 } catch (err) {
   console.error('[estadisticas]', err);
@@ -63,16 +86,31 @@ try {
 // (un 0 o "No hay respuestas" haría pasar una falla por un rango vacío).
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
+const marca = resumirMarca(marcaCruda);
+const rangoSemanas = { desde: from, hasta: to, hoy: daysAgoDay(0) };
+const semanas = semanasUtilizables(filasResultado, rangoSemanas);
+const listo = veredicto(semanas, rangoSemanas);
+const resultado = resultadoRevisadas(filasResultado);
+const fechaSemana = (lunes: string) => `${lunes.slice(8, 10)}/${lunes.slice(5, 7)}`;
+const VEREDICTO = {
+  listo: { texto: 'Listo', clase: 'listo' },
+  todavia_no: { texto: 'Todavía no', clase: 'todavia' },
+  sin_datos: { texto: 'Sin datos suficientes', clase: 'sin-datos' },
+}[listo.estado];
 const totalPendientes = dias.reduce((n, d) => n + d.pendientes, 0);
-const pct = resumen.pctEditadas == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(resumen.pctEditadas)} %`;
 const bandejaHref = `/?${new URLSearchParams({ ...(connectionId && !todas ? { connection: String(connectionId) } : {}), from, to })}`;
 const quitarFechasHref = `?${new URLSearchParams({ ...(todas ? { connection: 'todas' } : connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
 
 const CARDS = [
   { label: 'Revisadas', valor: formatTotal(resumen.total), title: 'Respuestas del agente aprobadas o editadas en el rango' },
-  { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
-  { label: 'Editadas', valor: formatTotal(resumen.editadas), title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
-  { label: '% editadas', valor: pct, title: 'Del total revisado, cuántas hubo que corregir' },
+  { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), detalle: `${formatPct(resumen.pctAprobadas)} de las revisadas`, title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
+  { label: 'Editadas', valor: formatTotal(resumen.editadas), detalle: `${formatPct(resumen.pctEditadas)} de las revisadas`, title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
+  {
+    label: 'Marca del agente',
+    valor: formatPct(marca.pctLista),
+    detalle: marca.conMarca ? `A revisar ${formatPct(marca.pctARevisar)} · sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
+    title: '% de las revisadas que el agente marcó como "Lista para publicar" (el resto, "A revisar"); no cuenta las anteriores a la marca',
+  },
   { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
   {
     label: 'Tiempo de revisión',
@@ -144,6 +182,67 @@ const CARDS = [
       <p class="muted empty">No hay respuestas revisadas ni pendientes en este rango.</p>
     )}
   </section>
+
+  <section class="card chart" aria-label="¿Listo para publicación directa?">
+    <h2>¿Listo para publicación directa?</h2>
+    <p class="regla muted">Meta: {META} % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos {MIN_MUESTRA} en la semana.</p>
+    <p class="veredicto" data-estado={listo.estado}>
+      <span class:list={['badge', VEREDICTO.clase]}>{VEREDICTO.texto}</span>
+      {listo.semana ? (
+        <span>
+          Semana del {fechaSemana(listo.semana)}: {formatPct(listo.pct)} utilizables entre {formatTotal(listo.n)} marcadas listas
+          {listo.estado === 'todavia_no' && <> · faltan {formatPct(listo.brecha)} para la meta</>}
+          {listo.estado === 'sin_datos' && <> · hacen falta al menos {MIN_MUESTRA}</>}
+        </span>
+      ) : (
+        <span>No hay una semana completa dentro del rango (de lunes a domingo, ya terminada).</span>
+      )}
+    </p>
+    {resultado.clasificadas > 0 ? (
+      <div class="chart-box">
+        <canvas id="listo-directo" data-semanas={JSON.stringify(semanas)} data-meta={META} data-banda-min={BANDA_MIN} role="img" aria-label={`Utilizables por semana, con la banda objetivo de ${BANDA_MIN} a ${META} %`}></canvas>
+      </div>
+    ) : (
+      <p class="muted empty">Todavía no hay respuestas clasificadas.</p>
+    )}
+    <p class="muted note-in">Por semana (lunes a domingo, hora de Argentina), sobre las revisadas ya clasificadas: las sin clasificar no entran en ningún %. Utilizable = aprobada sin cambios, solo forma o retoque menor; el complemento no cuenta. Banda sombreada: {BANDA_MIN}–{META} %.</p>
+  </section>
+
+  <div class="tablas">
+    <section class="card chart" aria-label="Resultado de las revisadas">
+      <h2>Resultado de las revisadas</h2>
+      {resultado.clasificadas > 0 ? (
+        <table class="tabla">
+          <thead><tr><th>Categoría</th><th class="num">Respuestas</th><th class="num">% de clasificadas</th></tr></thead>
+          <tbody>
+            {resultado.categorias.map((c) => (
+              <tr><td>{ETIQUETAS_CLASIFICACION[c.clasificacion]}</td><td class="num">{formatTotal(c.n)}</td><td class="num">{formatPct(c.pct)}</td></tr>
+            ))}
+            <tr class="total"><td>Utilizables</td><td class="num">{formatTotal(resultado.utilizables)}</td><td class="num">{formatPct(resultado.pctUtilizables)}</td></tr>
+          </tbody>
+          <tfoot><tr><td>Sin clasificar</td><td class="num">{formatTotal(resultado.sinClasificar)}</td><td class="num">no entran en los %</td></tr></tfoot>
+        </table>
+      ) : (
+        <p class="muted empty">Todavía no hay respuestas clasificadas.{resultado.sinClasificar > 0 && ` (${formatTotal(resultado.sinClasificar)} sin clasificar)`}</p>
+      )}
+    </section>
+
+    <section class="card chart" aria-label="Motivos de los ajustes">
+      <h2>Motivos de los ajustes</h2>
+      {resultado.conMotivo > 0 ? (
+        <table class="tabla">
+          <thead><tr><th>Motivo</th><th class="num">Respuestas</th><th class="num">% con motivo</th></tr></thead>
+          <tbody>
+            {resultado.motivos.map((m) => (
+              <tr><td>{ETIQUETAS_MOTIVO[m.motivo]}</td><td class="num">{formatTotal(m.n)}</td><td class="num">{formatPct(m.pct)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p class="muted empty">Todavía no hay respuestas clasificadas con motivo.</p>
+      )}
+    </section>
+  </div>
   </>
   )}
   <p class="muted note">
@@ -152,23 +251,24 @@ const CARDS = [
 </Layout>
 
 <script>
-  import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, Tooltip } from 'chart.js';
-  import type { RevisionesDia } from '../lib/estadisticas';
+  import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip } from 'chart.js';
+  import type { RevisionesDia, SemanaUtilizable } from '../lib/estadisticas';
 
-  Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
+  Chart.register(BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, Legend);
 
   document.querySelectorAll<HTMLSelectElement | HTMLInputElement>('form.controls select, form.controls input[type="date"]').forEach((el) =>
     el.addEventListener('change', () => el.form?.requestSubmit()),
   );
 
+  const css = getComputedStyle(document.documentElement);
+  const color = (v: string) => css.getPropertyValue(v).trim();
+  const fecha = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+  Chart.defaults.color = color('--text-muted');
+  Chart.defaults.borderColor = color('--border');
+
   const canvas = document.querySelector<HTMLCanvasElement>('#por-dia');
   if (canvas) {
     const dias = JSON.parse(canvas.dataset.dias ?? '[]') as RevisionesDia[];
-    const css = getComputedStyle(document.documentElement);
-    const color = (v: string) => css.getPropertyValue(v).trim();
-    const fecha = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
-    Chart.defaults.color = color('--text-muted');
-    Chart.defaults.borderColor = color('--border');
     new Chart(canvas, {
       type: 'bar',
       data: {
@@ -201,6 +301,73 @@ const CARDS = [
       },
     });
   }
+
+  // ¿Listo para publicación directa?: % utilizable por semana, con la banda 85–90 % y la meta.
+  const listoCanvas = document.querySelector<HTMLCanvasElement>('#listo-directo');
+  if (listoCanvas) {
+    const semanas = JSON.parse(listoCanvas.dataset.semanas ?? '[]') as SemanaUtilizable[];
+    const meta = Number(listoCanvas.dataset.meta);
+    const bandaMin = Number(listoCanvas.dataset.bandaMin);
+    const pct = (v: number) => `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(v)} %`;
+    // Sin dependencias nuevas: un plugin chico dibuja la banda y la línea punteada de la meta.
+    const metaPlugin = {
+      id: 'metaListo',
+      beforeDatasetsDraw(chart: Chart) {
+        const { ctx, chartArea, scales } = chart;
+        const y = scales.y;
+        if (!y || !chartArea) return;
+        ctx.save();
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.15)';
+        ctx.fillRect(chartArea.left, y.getPixelForValue(meta), chartArea.right - chartArea.left, y.getPixelForValue(bandaMin) - y.getPixelForValue(meta));
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = color('--si');
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(chartArea.left, y.getPixelForValue(meta));
+        ctx.lineTo(chartArea.right, y.getPixelForValue(meta));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color('--si');
+        ctx.textAlign = 'right';
+        ctx.fillText(`Meta ${meta} %`, chartArea.right - 4, y.getPixelForValue(meta) - 4);
+        ctx.restore();
+      },
+    };
+    new Chart(listoCanvas, {
+      type: 'line',
+      data: {
+        labels: semanas.map((s) => `Sem. ${fecha(s.semana)}`),
+        datasets: [
+          { label: 'Utilizables (todas)', data: semanas.map((s) => s.pctUtilizable), borderColor: color('--revision'), backgroundColor: color('--revision'), tension: 0.2, spanGaps: false },
+          { label: 'Utilizables entre las marcadas listas', data: semanas.map((s) => s.pctUtilizableListas), borderColor: color('--si'), backgroundColor: color('--si'), tension: 0.2, spanGaps: false },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { grid: { display: false } },
+          y: { min: 0, max: 100, ticks: { callback: (v) => `${v} %` } },
+        },
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              title: (items) => `Semana del ${fecha(semanas[items[0].dataIndex].semana)}/${semanas[items[0].dataIndex].semana.slice(0, 4)}`,
+              label: (item) => {
+                const s = semanas[item.dataIndex];
+                const n = item.datasetIndex === 0 ? s.clasificadas : s.clasificadasListas;
+                const v = item.parsed.y;
+                return `${item.dataset.label}: ${v == null ? 'sin datos' : pct(v)} (n = ${n})`;
+              },
+            },
+          },
+        },
+      },
+      plugins: [metaPlugin],
+    });
+  }
 </script>
 
 <style>
@@ -225,4 +392,18 @@ const CARDS = [
   .chart-box { position: relative; height: 340px; }
   .empty { margin: 24px 0; text-align: center; }
   .note { font-size: 12px; margin: 10px 0 24px; }
+  .chart { margin-bottom: 16px; }
+  .regla { font-size: 13px; margin: 0 0 8px; }
+  .veredicto { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; font-size: 14px; }
+  .badge { padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; color: #fff; }
+  .badge.listo { background: var(--si); }
+  .badge.todavia { background: var(--revision); }
+  .badge.sin-datos { background: var(--sin); }
+  .note-in { font-size: 12px; margin: 10px 0 0; }
+  .tablas { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tabla th, .tabla td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  .tabla .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tabla tr.total td { font-weight: 600; }
+  .tabla tfoot td { color: var(--text-muted); border-bottom: 0; }
 </style>

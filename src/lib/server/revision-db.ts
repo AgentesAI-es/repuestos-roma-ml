@@ -4,6 +4,7 @@
  */
 import { db } from './db';
 import type { RevisionStatus } from '../types';
+import type { Clasificacion, Motivo } from '../clasificacion';
 import { ACENTUADAS, BASE } from './mcp/busqueda';
 
 export interface FilaRevision {
@@ -21,6 +22,12 @@ export interface FilaRevision {
   meliConnectionId: number | null;
   revisadoPor: string | null;
   revisadoEn: Date | null;
+  /** Lo que pidió el agente (antes de FORZAR_REVISION); null en las filas de antes de la migración 0002. Opcional para no romper los fixtures de otros tests. */
+  revisionPedida?: boolean | null;
+  /** Qué hizo quien revisó (migración 0003); null = sin clasificar. Opcional por los fixtures de otros tests. */
+  clasificacion?: Clasificacion | null;
+  /** Solo complemento/contenido clasificados por el modelo. */
+  motivo?: Motivo | null;
 }
 
 const COLUMNAS = `
@@ -29,7 +36,9 @@ const COLUMNAS = `
   respuesta_propuesta AS "respuestaPropuesta", respuesta_enviada AS "respuestaEnviada",
   status::text AS status, cw_account_id AS "cwAccountId", cw_conversation_id AS "cwConversationId",
   cw_message_id AS "cwMessageId", meli_connection_id AS "meliConnectionId",
-  revisado_por AS "revisadoPor", revisado_en AS "revisadoEn"`;
+  revisado_por AS "revisadoPor", revisado_en AS "revisadoEn",
+  revision_pedida AS "revisionPedida",
+  clasificacion, motivo`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -41,6 +50,8 @@ export interface NuevoEnvio {
   cwConversationId: number;
   cwMessageId: number;
   meliConnectionId: number | null;
+  /** Lo que pidió el agente, antes de que `FORZAR_REVISION` lo pise. */
+  revisionPedida: boolean;
 }
 
 /**
@@ -53,10 +64,10 @@ export async function insertarOActualizarPendiente(e: NuevoEnvio): Promise<{ id:
   const [fila] = await sql<{ id: string; creada: boolean }[]>`
     INSERT INTO respuesta_agente (
       question_id, publicacion_id, respuesta_propuesta,
-      cw_account_id, cw_conversation_id, cw_message_id, meli_connection_id
+      cw_account_id, cw_conversation_id, cw_message_id, meli_connection_id, revision_pedida
     ) VALUES (
       ${e.questionId}, ${e.publicacionId}, ${e.respuestaPropuesta},
-      ${e.cwAccountId}, ${e.cwConversationId}, ${e.cwMessageId}, ${e.meliConnectionId}
+      ${e.cwAccountId}, ${e.cwConversationId}, ${e.cwMessageId}, ${e.meliConnectionId}, ${e.revisionPedida}
     )
     ON CONFLICT (question_id) DO UPDATE SET
       publicacion_id = EXCLUDED.publicacion_id,
@@ -65,6 +76,7 @@ export async function insertarOActualizarPendiente(e: NuevoEnvio): Promise<{ id:
       cw_conversation_id = EXCLUDED.cw_conversation_id,
       cw_message_id = EXCLUDED.cw_message_id,
       meli_connection_id = EXCLUDED.meli_connection_id,
+      revision_pedida = EXCLUDED.revision_pedida,
       actualizado_en = now()
     WHERE respuesta_agente.status = 'pendiente'
     RETURNING id::text AS id, (xmax = 0) AS creada`;
@@ -206,4 +218,69 @@ export async function buscarRespuestas({
       LIMIT ${limite} OFFSET ${offset}`,
   ]);
   return { total, filas };
+}
+
+export interface Clasificada {
+  clasificacion: Clasificacion;
+  motivo: Motivo | null;
+  confianza: number | null;
+  /** 'reglas' o el id del modelo. */
+  modelo: string;
+}
+
+/**
+ * Guarda la clasificación solo si la fila sigue sin una (`clasificacion IS NULL`):
+ * nunca se pisa. true si escribió.
+ */
+export async function guardarClasificacion(id: string, c: Clasificada): Promise<boolean> {
+  const sql = await db();
+  const filas = await sql`
+    UPDATE respuesta_agente SET
+      clasificacion = ${c.clasificacion}, motivo = ${c.motivo},
+      clasificacion_confianza = ${c.confianza}, clasificacion_modelo = ${c.modelo},
+      clasificado_en = now()
+    WHERE id = ${id} AND clasificacion IS NULL AND status IN ('aprobado', 'editado')
+    RETURNING id`;
+  return filas.length > 0;
+}
+
+/** Cursor del barrido: la última fila ya vista (orden `revisado_en DESC, id DESC`). */
+export interface CursorBarrido {
+  revisadoEn: Date;
+  id: string;
+}
+
+/** Revisadas (aprobado/editado) sin clasificar, de la más recientemente revisada a la más vieja. */
+export async function filasSinClasificar(limite: number, despuesDe?: CursorBarrido): Promise<FilaRevision[]> {
+  const sql = await db();
+  return sql<FilaRevision[]>`
+    SELECT ${sql.unsafe(COLUMNAS)} FROM respuesta_agente
+    WHERE status IN ('aprobado', 'editado') AND clasificacion IS NULL AND revisado_en IS NOT NULL
+      ${despuesDe ? sql`AND (revisado_en, id) < (${despuesDe.revisadoEn}, ${despuesDe.id}::uuid)` : sql``}
+    ORDER BY revisado_en DESC, id DESC
+    LIMIT ${limite}`;
+}
+
+// Distinta de la de las migraciones (727274).
+const LOCK_BARRIDO = 727275;
+
+/**
+ * Corre `fn` solo si este proceso consigue el advisory lock del barrido (uno
+ * solo barre a la vez entre réplicas). El lock es de sesión: se toma y se suelta
+ * en la misma conexión reservada. null si otro proceso lo tiene.
+ */
+export async function conLockDeBarrido<T>(fn: () => Promise<T>): Promise<T | null> {
+  const sql = await db();
+  const conexion = await sql.reserve();
+  try {
+    const [{ ok }] = await conexion<{ ok: boolean }[]>`SELECT pg_try_advisory_lock(${LOCK_BARRIDO}) AS ok`;
+    if (!ok) return null;
+    try {
+      return await fn();
+    } finally {
+      await conexion`SELECT pg_advisory_unlock(${LOCK_BARRIDO})`;
+    }
+  } finally {
+    conexion.release();
+  }
 }

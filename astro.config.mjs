@@ -49,6 +49,14 @@ export default defineConfig({
       TOOL_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
       MCP_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
 
+      // OpenRouter (API de Decisions): da acceso a Jev (TypeSafe) para clasificar las ediciones
+      // grandes de las respuestas revisadas. Sin clave solo se clasifica lo que resuelven las reglas.
+      OPENROUTER_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      OPENROUTER_URL: envField.string({ context: 'server', access: 'secret', default: 'https://openrouter.ai' }),
+      OPENROUTER_TIMEOUT_MS: envField.number({ context: 'server', access: 'secret', default: 5000 }),
+      // Fijo a una versión: que un modelo nuevo no cambie las clases de un día para otro.
+      JEV_MODEL: envField.string({ context: 'server', access: 'secret', default: 'typesafe/jev-1.16' }),
+
       // Chatwoot: acceso embebido (sección custom del sidebar) y destino de las
       // respuestas del agente y de las notas de revisión.
       CHATWOOT_URL: envField.string({ context: 'server', access: 'secret', optional: true }),
