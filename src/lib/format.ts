@@ -84,3 +84,25 @@ export function rangoDeParametros(params: URLSearchParams, now = Date.now()): { 
     to: params.get('to') ?? '',
   };
 }
+
+/** Un día `YYYY-MM-DD` (el valor que viaja en la URL) como "dd/mm/aaaa"; lo que no es un día queda vacío. */
+export function diaADdMmAaaa(dia: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dia);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+}
+
+/**
+ * Lo que se tipea en un filtro de fecha ("2/12/2026", "02/12/2026") como día
+ * `YYYY-MM-DD`. Vacío es "sin fecha" (''); un formato o un día que no existe
+ * (31/02, mes 13) es `null`.
+ */
+export function ddMmAaaaADia(texto: string): string | null {
+  const t = texto.trim();
+  if (t === '') return '';
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  if (!m) return null;
+  const [dia, mes, anio] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const f = new Date(Date.UTC(anio, mes - 1, dia));
+  if (f.getUTCFullYear() !== anio || f.getUTCMonth() !== mes - 1 || f.getUTCDate() !== dia) return null;
+  return `${m[3]}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}

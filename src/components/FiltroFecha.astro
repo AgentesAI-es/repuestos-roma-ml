@@ -1,0 +1,130 @@
+---
+import { diaADdMmAaaa } from '../lib/format';
+
+interface Props {
+  label: string;
+  /** Nombre del parámetro de la URL (`from` / `to`); viaja siempre como YYYY-MM-DD. */
+  name: string;
+  /** El día actual, YYYY-MM-DD ('' = sin fecha). */
+  value: string;
+}
+
+const { label, name, value } = Astro.props;
+---
+
+<label class="fecha-filtro">
+  <span>{label}</span>
+  <span class="fecha-campo">
+    <input
+      type="text"
+      class="input input-sm input-bordered fecha-texto"
+      value={diaADdMmAaaa(value)}
+      placeholder="dd/mm/aaaa"
+      inputmode="numeric"
+      autocomplete="off"
+      aria-label={label}
+    />
+    <button type="button" class="btn btn-sm btn-ghost fecha-abrir" aria-label={`Elegir ${label.toLowerCase()} en el calendario`}>
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+        <path d="M16 2v4M8 2v4M3 10h18"></path>
+      </svg>
+    </button>
+    <input type="hidden" name={name} value={value} class="fecha-valor" />
+    <input type="date" class="fecha-picker" value={value} tabindex="-1" aria-hidden="true" />
+  </span>
+</label>
+
+<script>
+  import { ddMmAaaaADia, diaADdMmAaaa } from '../lib/format';
+
+  const MENSAJE = 'Fecha inválida: usá dd/mm/aaaa';
+
+  document.querySelectorAll<HTMLElement>('.fecha-filtro').forEach((root) => {
+    const texto = root.querySelector<HTMLInputElement>('.fecha-texto')!;
+    const valor = root.querySelector<HTMLInputElement>('.fecha-valor')!;
+    const picker = root.querySelector<HTMLInputElement>('.fecha-picker')!;
+    const abrir = root.querySelector<HTMLButtonElement>('.fecha-abrir')!;
+    const form = texto.form;
+
+    // Pasa lo tipeado al valor que viaja (YYYY-MM-DD). false = inválido (queda marcado).
+    const confirmar = (): boolean => {
+      const dia = ddMmAaaaADia(texto.value);
+      if (dia === null) {
+        texto.setCustomValidity(MENSAJE);
+        return false;
+      }
+      texto.setCustomValidity('');
+      valor.value = dia;
+      picker.value = dia;
+      return true;
+    };
+
+    const enviar = () => {
+      const antes = valor.value;
+      if (!confirmar()) {
+        texto.reportValidity();
+        return;
+      }
+      if (valor.value !== antes) form?.requestSubmit();
+    };
+
+    texto.addEventListener('input', () => texto.setCustomValidity(''));
+    texto.addEventListener('change', enviar);
+    texto.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      enviar();
+    });
+    // Cualquier otro envío (p. ej. el orden) también lleva lo tipeado, o no se envía si es inválido.
+    form?.addEventListener('submit', (ev) => {
+      if (!confirmar()) {
+        ev.preventDefault();
+        texto.reportValidity();
+      }
+    });
+
+    picker.addEventListener('change', () => {
+      texto.value = diaADdMmAaaa(picker.value);
+      confirmar();
+      form?.requestSubmit();
+    });
+    abrir.addEventListener('click', () => {
+      picker.value = valor.value;
+      try {
+        picker.showPicker();
+      } catch {
+        picker.focus();
+      }
+    });
+  });
+</script>
+
+<style>
+  .fecha-filtro {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .fecha-campo { position: relative; display: flex; align-items: center; gap: 2px; }
+  .fecha-texto { width: 7.5rem; }
+  .fecha-abrir { padding: 0 6px; }
+  /* Visualmente oculto pero renderizado: showPicker() lo necesita visible para el navegador. */
+  .fecha-picker {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+    border: 0;
+    padding: 0;
+  }
+  @media (max-width: 640px) {
+    .fecha-filtro { flex: 1 1 calc(50% - 8px); flex-direction: column; align-items: stretch; gap: 4px; }
+    .fecha-texto { flex: 1; width: auto; min-width: 0; }
+  }
+</style>

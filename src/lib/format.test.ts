@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysAgoDay, formatTotal, rangoDeParametros, timeAgo } from './format';
+import { daysAgoDay, ddMmAaaaADia, diaADdMmAaaa, formatTotal, rangoDeParametros, timeAgo } from './format';
 
 describe('daysAgoDay', () => {
   it('returns the Argentine calendar day N days before now', () => {
@@ -72,5 +72,41 @@ describe('formatTotal', () => {
   it('sin número muestra "—"', () => {
     expect(formatTotal(null)).toBe('—');
     expect(formatTotal(null, true)).toBe('—');
+  });
+});
+
+describe('diaADdMmAaaa', () => {
+  it('shows a YYYY-MM-DD day as dd/mm/aaaa', () => {
+    expect(diaADdMmAaaa('2026-12-02')).toBe('02/12/2026');
+  });
+
+  it('keeps empty as empty', () => {
+    expect(diaADdMmAaaa('')).toBe('');
+  });
+});
+
+describe('ddMmAaaaADia', () => {
+  it('converts dd/mm/aaaa to YYYY-MM-DD', () => {
+    expect(ddMmAaaaADia('02/12/2026')).toBe('2026-12-02');
+  });
+
+  it('accepts 1 or 2 digit day and month and trims spaces', () => {
+    expect(ddMmAaaaADia('2/1/2026')).toBe('2026-01-02');
+    expect(ddMmAaaaADia('  2/12/2026 ')).toBe('2026-12-02');
+  });
+
+  it('treats empty (or blank) as no date', () => {
+    expect(ddMmAaaaADia('')).toBe('');
+    expect(ddMmAaaaADia('   ')).toBe('');
+  });
+
+  it('accepts a leap day', () => {
+    expect(ddMmAaaaADia('29/02/2028')).toBe('2028-02-29');
+  });
+
+  it('returns null for invalid input', () => {
+    for (const malo of ['2026-12-02', '02-12-2026', '02/12/26', 'abc', '31/02/2026', '29/02/2025', '10/13/2026', '00/12/2026', '02/00/2026', '32/01/2026', '1/2', '02/12/2026/1']) {
+      expect(ddMmAaaaADia(malo), malo).toBeNull();
+    }
   });
 });
