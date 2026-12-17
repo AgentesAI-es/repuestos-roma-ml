@@ -28,10 +28,10 @@ export const esUtilizable = (c: Clasificacion | null | undefined): boolean =>
   c === 'aprobada' || c === 'forma' || c === 'retoque_menor';
 
 const SALUDO = /^(hola|buenos dias|buen dia|buenas tardes|buenas noches|buenas)\b ?/;
-// Desde acá hasta el final es cierre (si queda corto).
-const CIERRE = /\b(un saludo|saludos|atentamente|esperamos su compra|quedamos a su disposicion|quedamos a disposicion|gracias por su consulta|gracias por consultar)\b/;
-const CIERRE_MAX_CARACTERES = 100;
-const FIRMA = /( ?\b(gustavo de )?repuestos roma)$/;
+// Solo al final del texto: lo que venga después de un cierre no es cierre y queda en el cuerpo.
+const CIERRE = /\b(un saludo|saludos cordiales|cordiales saludos|saludos|atentamente|esperamos su compra|quedamos a su disposicion|quedamos a disposicion|gracias por su consulta|gracias por consultar)$/;
+// "Repuestos Roma" o "<nombre> de Repuestos Roma".
+const FIRMA = /\b([a-z]+ de )?repuestos roma$/;
 
 /** Minúsculas, sin acentos, sin puntuación y con los espacios colapsados. */
 const aPalabras = (texto: string) =>
@@ -49,16 +49,11 @@ export function palabrasDelCuerpo(texto: string): string[] {
     previo = t;
     t = t.replace(SALUDO, '').trim();
   }
-  t = t.replace(FIRMA, '').trim();
-  // El cierre más temprano que deje una cola corta (así un "saludos" suelto en el medio no corta el cuerpo).
-  const g = new RegExp(CIERRE.source, 'g');
-  for (let m = g.exec(t); m; m = g.exec(t)) {
-    if (t.length - m.index <= CIERRE_MAX_CARACTERES) {
-      t = t.slice(0, m.index).trim();
-      break;
-    }
+  // De atrás para adelante, de a un cierre o firma ("esperamos su compra saludos gustavo de repuestos roma").
+  for (let previo = ''; previo !== t; ) {
+    previo = t;
+    t = t.replace(FIRMA, '').trim().replace(CIERRE, '').trim();
   }
-  t = t.replace(FIRMA, '').trim();
   return t ? t.split(' ') : [];
 }
 

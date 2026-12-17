@@ -101,3 +101,14 @@ test('los códigos coinciden con los CHECK de la migración 0003', () => {
     'stock_publicacion_tecnica',
   ]);
 });
+
+test('el contenido agregado después de un cierre no es forma: lo decide el modelo', () => {
+  expect(editado('Tenemos stock. Gracias por su consulta', 'Tenemos stock. Gracias por su consulta. Retiro hoy en sucursal Rosario de 9 a 18 con DNI')).toBe('modelo');
+  expect(editado('Tenemos stock, saludos', 'Tenemos stock, saludos. El envio demora cinco dias habiles por correo')).toBe('modelo');
+  expect(editado('Hola tenemos stock', 'Hola. Atentamente, la medida es 15 mm y rosca fina')).toBe('modelo');
+});
+
+test('cierres y firmas al final, encadenados o con otro nombre, siguen siendo forma', () => {
+  expect(editado('Tenemos stock', 'Buenas tardes tenemos stock. Saludos, Repuestos Roma')).toBe('forma');
+  expect(editado('Tenemos stock. Saludos, Repuestos Roma', 'Tenemos stock. Esperamos su compra. Saludos, Richard de Repuestos Roma-')).toBe('forma');
+});
