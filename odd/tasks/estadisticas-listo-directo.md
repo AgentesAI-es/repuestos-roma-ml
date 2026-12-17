@@ -16,6 +16,8 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **S9** — (user, verbatim): "El grafico de Marca del agente por dia sacalo." → no per-day mark chart.
 - **S10** — Dates (user, verbatim): "El ordenamiento por fecha , esta por mm//dd/yyyy y tiene que ser dd/mm/yyyy porfa". Native `<input type="date">` follows the browser UI locale (page already has `lang="es"`), so the Desde/Hasta filters need a dd/mm/aaaa text field (with a calendar picker) that still submits `from`/`to` as YYYY-MM-DD; same control in /estadisticas and the bandeja (/) for consistency.
 - **S11** — (user, verbatim): "Se podrá ver el porcentaje de marcadas listas y no enviadas a revision que se terminaron editando ?"; choice "Solo cambios de contenido" (complemento or contenido; forma and retoque menor do not count). Correction (verbatim): "No no, eso sacalo, lo que yo queria es Las que el agente NO mando a revisar (osea envio a publicar directo pero al final fueron editadas por contenido ) . Y no lo pongas ahi arriba, sino en Resultado de las revisadas abajo." → not in the agent-mark card; a row in "Resultado de las revisadas": count and % among classified answers the agent marked lista, over the range.
+- **S12** — Readiness labels (user, verbatim): "En la explicacion de Listo para publicar, pone como antes. Utilizables (todas). Utilizables (segun agente)." → the two lines (legend, tooltip and the explanation list) are named "Utilizables (todas)" (yellow, all reviewed) and "Utilizables (según agente)" (green, only those the agent marked Lista para publicar; drives the goal).
+- **S13** — Readiness period (user, verbatim): "El grafico no debe ser de lunes a domingo, mas bien segun el rango de fecha del selector, creo que por default esta 1 semana ." → replaces the weekly grouping of S5: one point per day (AR) of the selected Desde/Hasta range (same days as "Respuestas por día"; days without classified answers are gaps), and the verdict is computed over the whole selected range (utilizables among classified listas in the range; at least MIN_MUESTRA in the range, else "Sin datos suficientes"), its text naming the range instead of a week. Default range unchanged.
 
 ## Tasks
 
@@ -29,6 +31,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **T7** — S8, S9 — inline — mark card wording, remove per-day mark chart, clearer readiness labels (L19) — Risk: none — commit: pending
 - **T8** — S10 — worker (context backstop) — dd/mm/aaaa date filter in /estadisticas and / — Risk: none — commit: d1fb6b7 ✅
 - **T9** — S11 — inline — content-change % among agent-marked listas in the mark card — Risk: none — commit: pending
+- **T10** — S12, S13 — worker (context backstop) — readiness chart per day of the selected range, verdict over the range, line names — Risk: none — commit: pending
 
 ## Log
 
@@ -55,3 +58,4 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **L22** — T9 evidence: 2 RED (cambiosEnListas not a function) then vitest 305 passed / 37 skipped; astro check 0 errors.
 - **L23** — User correction for S11 (quoted in S11): moved from the card to the "Resultado de las revisadas" table.
 - **L24** — User (verbatim): "Mejor sacalo de ahi y pone una tarjeta al lado de El agente mandó a revisar (en esta saca lo del agente aprobó) . Y la tarjeta de al lado que diga El agente aprobó directo x% y abajo de esta de esas x% fueron editadas." → S8/S11 now: card "El agente mandó a revisar" (% + "sobre N con marca"), next card "El agente aprobó directo" (% + "De esas, X % fueron editadas por contenido"); row removed from the results table.
+- **L25** — User (verbatim): "En la explicacion de Listo para publicar, pone como antes. Utilizables (todas). Utilizables (segun agente). El grafico no debe ser de lunes a domingo, mas bien segun el rango de fecha del selector, creo que por default esta 1 semana ." → S12, S13, T10.
