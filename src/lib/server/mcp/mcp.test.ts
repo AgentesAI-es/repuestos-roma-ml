@@ -3,15 +3,14 @@ import { resetEnv, setEnv } from '../../../../test/env';
 import type { FilaRevision } from '../revision-db';
 
 vi.mock('astro:env/server', () => import('../../../../test/env'));
-vi.mock('../revision-db', () => ({ listarRespuestas: vi.fn(), buscarRespuestas: vi.fn(), cargarMarcaAgente: vi.fn() }));
+vi.mock('../revision-db', () => ({ listarRespuestas: vi.fn(), buscarRespuestas: vi.fn() }));
 vi.mock('../ml-cache', () => ({ getQuestionCacheada: vi.fn() }));
 
 const { POST, GET, DELETE } = await import('../../../pages/mcp');
-const { listarRespuestas, buscarRespuestas, cargarMarcaAgente } = await import('../revision-db');
+const { listarRespuestas, buscarRespuestas } = await import('../revision-db');
 const { getQuestionCacheada } = await import('../ml-cache');
 const listar = vi.mocked(listarRespuestas);
 const buscar = vi.mocked(buscarRespuestas);
-const cargar = vi.mocked(cargarMarcaAgente);
 const ml = vi.mocked(getQuestionCacheada);
 
 const fila = (extra: Partial<FilaRevision> = {}): FilaRevision => ({
@@ -50,7 +49,6 @@ afterEach(() => {
   resetEnv();
   listar.mockReset();
   buscar.mockReset();
-  cargar.mockReset();
   ml.mockReset();
 });
 
@@ -111,7 +109,6 @@ test('initialize y tools/list: lista las tools', async () => {
   const json = (await res.json()) as { result: { tools: { name: string }[] } };
   expect(json.result.tools.map((t) => t.name).sort()).toEqual([
     'buscar_respuestas_revisadas',
-    'cargar_marca_agente',
     'listar_respuestas_revisadas',
     'obtener_respuesta_revisada',
   ]);
@@ -292,108 +289,4 @@ test('buscar: fecha con formato inválido, límite > 50 o fecha_por desconocido 
     expect(json.result?.isError ?? true).toBe(true);
   }
   expect(buscar).not.toHaveBeenCalled();
-});
-
-const marca = (id: string, v = true) => ({ question_id: id, revision_pedida: v });
-
-test('cargar_marca_agente: la descripción avisa que es temporal, solo llena vacías y que sin confirmar es prueba', async () => {
-  const res = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  const json = (await res.json()) as { result: { tools: { name: string; description: string }[] } };
-  const d = json.result.tools.find((t) => t.name === 'cargar_marca_agente')!.description;
-  expect(d).toMatch(/TEMPORAL/);
-  expect(d).toMatch(/vac/i);
-  expect(d).toMatch(/confirmar=true/);
-});
-
-test('cargar_marca_agente: sin confirmar es prueba (confirmar=false) y devuelve las cuentas', async () => {
-  cargar.mockResolvedValue({ coinciden: 2, sinMarca: 1, actualizadas: 0, noEncontradas: 1 });
-  const json = await llamar('cargar_marca_agente', { marcas: [marca('1'), marca('2', false), marca('3')] });
-  expect(cargar).toHaveBeenCalledWith(
-    [
-      { questionId: '1', revisionPedida: true },
-      { questionId: '2', revisionPedida: false },
-      { questionId: '3', revisionPedida: true },
-    ],
-    false,
-  );
-  const out = {
-    modo: 'prueba',
-    recibidas: 3,
-    coinciden: 2,
-    sin_marca: 1,
-    actualizadas: 0,
-    ya_tenian_marca: 1,
-    no_encontradas: 1,
-  };
-  expect(JSON.parse(json.result!.content[0]!.text)).toEqual(out);
-  expect(json.result!.structuredContent).toEqual(out);
-});
-
-test('cargar_marca_agente: confirmar=true aplica; en prueba actualizadas es 0', async () => {
-  cargar.mockResolvedValue({ coinciden: 2, sinMarca: 2, actualizadas: 2, noEncontradas: 0 });
-  const json = await llamar('cargar_marca_agente', { marcas: [marca('1'), marca('2')], confirmar: true });
-  expect(cargar.mock.calls[0]![1]).toBe(true);
-  expect(JSON.parse(json.result!.content[0]!.text)).toEqual({
-    modo: 'aplicado',
-    recibidas: 2,
-    coinciden: 2,
-    sin_marca: 2,
-    actualizadas: 2,
-    ya_tenian_marca: 0,
-    no_encontradas: 0,
-  });
-
-  cargar.mockResolvedValue({ coinciden: 2, sinMarca: 2, actualizadas: 5, noEncontradas: 0 });
-  const prueba = await llamar('cargar_marca_agente', { marcas: [marca('1'), marca('2')], confirmar: false });
-  expect(JSON.parse(prueba.result!.content[0]!.text).actualizadas).toBe(0);
-});
-
-test('cargar_marca_agente: más de 500, vacío, id inválido, valor no booleano o confirmar no booleano se rechazan sin tocar la base', async () => {
-  const muchas = Array.from({ length: 501 }, (_, i) => marca(String(i + 1)));
-  const casos: Record<string, unknown>[] = [
-    { marcas: muchas },
-    { marcas: [] },
-    { marcas: [marca('abc')] },
-    { marcas: [marca('')] },
-    { marcas: [marca('1'.repeat(21))] },
-    { marcas: [{ question_id: '1', revision_pedida: 'true' }] },
-    { marcas: [{ question_id: '1', revision_pedida: 1 }] },
-    { marcas: [{ question_id: '1' }] },
-    { marcas: [marca('1')], confirmar: 'si' },
-  ];
-  for (const args of casos) {
-    const json = await llamar('cargar_marca_agente', args);
-    expect(json.result?.isError ?? true).toBe(true);
-  }
-  expect(cargar).not.toHaveBeenCalled();
-});
-
-test('cargar_marca_agente: 500 items son válidos', async () => {
-  cargar.mockResolvedValue({ coinciden: 0, sinMarca: 0, actualizadas: 0, noEncontradas: 500 });
-  const json = await llamar('cargar_marca_agente', { marcas: Array.from({ length: 500 }, (_, i) => marca(String(i + 1))) });
-  expect(json.result?.isError).toBeFalsy();
-  expect(cargar).toHaveBeenCalledTimes(1);
-});
-
-test('cargar_marca_agente: question_id repetido es un error claro y no toca la base', async () => {
-  const json = await llamar('cargar_marca_agente', { marcas: [marca('1'), marca('2'), marca('1', false)] });
-  expect(json.result).toMatchObject({ isError: true });
-  expect(json.result!.content[0]!.text).toMatch(/repetid/);
-  expect(cargar).not.toHaveBeenCalled();
-});
-
-test('cargar_marca_agente: sin key o con key incorrecta, 401 y no toca la base', async () => {
-  for (const key of ['otra', '', null]) {
-    const res = await rpc(
-      {
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: { name: 'cargar_marca_agente', arguments: { marcas: [marca('1')], confirmar: true } },
-      },
-      key,
-    );
-    expect(res.status).toBe(401);
-  }
-  expect(cargar).not.toHaveBeenCalled();
 });
