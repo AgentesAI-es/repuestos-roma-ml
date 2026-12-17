@@ -54,27 +54,6 @@ export function resumirMarca({ lista, aRevisar }: { lista: number; aRevisar: num
   };
 }
 
-/** La marca del agente de las revisadas un día (hora AR). */
-export interface MarcaDia {
-  /** "YYYY-MM-DD" */
-  dia: string;
-  /** Marcadas como lista para publicar (`revision_pedida = false`). */
-  lista: number;
-  /** Marcadas para revisar (`revision_pedida = true`). */
-  aRevisar: number;
-  /** Sin dato: de antes de que se guardara la marca. */
-  sinMarca: number;
-}
-
-/** La marca en los mismos días (y orden) que el gráfico por día, con 0 donde no hubo revisadas. */
-export function marcaDeLosDias(dias: { dia: string }[], filas: MarcaDia[]): MarcaDia[] {
-  const porDia = new Map(filas.map((f) => [f.dia, f]));
-  return dias.map(({ dia }) => {
-    const f = porDia.get(dia);
-    return { dia, lista: f?.lista ?? 0, aRevisar: f?.aRevisar ?? 0, sinMarca: f?.sinMarca ?? 0 };
-  });
-}
-
 const DIA_MS = 86_400_000;
 const aFecha = (dia: string) => Date.UTC(+dia.slice(0, 4), +dia.slice(5, 7) - 1, +dia.slice(8, 10));
 const aDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);

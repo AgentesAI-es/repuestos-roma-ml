@@ -13,18 +13,16 @@ import {
   pendientesPorDia,
   resultadoRevisadas,
   resumir,
-  marcaDeLosDias,
   resumirMarca,
   semanasUtilizables,
   veredicto,
   type FilaResultado,
-  type MarcaDia,
   type RevisionesDia,
 } from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
-import { estadisticasDeRevision, filasDeResultado, marcaDelAgente, marcaPorDia } from '../lib/server/estadisticas';
+import { estadisticasDeRevision, filasDeResultado, marcaDelAgente } from '../lib/server/estadisticas';
 import type { Connection } from '../lib/types';
 
 /**
@@ -49,7 +47,6 @@ let tiempoPromedioMs: number | null = null;
 let tiempoMedianoMs: number | null = null;
 let pendientes: number | null = null;
 let marcaCruda = { lista: 0, aRevisar: 0 };
-let marcaFilas: MarcaDia[] = [];
 let filasResultado: FilaResultado[] = [];
 let error: string | null = null;
 const sinBase = !dbConfigurada();
@@ -64,10 +61,9 @@ try {
       desde: from ? new Date(dayToIso(from)!) : undefined,
       hasta: to ? new Date(dayToIso(to, true)!) : undefined,
     };
-    const [stats, marcaDb, marcaDiasDb, filasDb, pends] = await Promise.all([
+    const [stats, marcaDb, filasDb, pends] = await Promise.all([
       estadisticasDeRevision(ids, rangoDb),
       marcaDelAgente(ids, rangoDb),
-      marcaPorDia(ids, rangoDb),
       filasDeResultado(ids, rangoDb),
       Promise.all(ids.map((id) => pendingRows(id).catch(() => null))),
     ]);
@@ -79,7 +75,6 @@ try {
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
     pendientes = pend;
     marcaCruda = marcaDb;
-    marcaFilas = marcaDiasDb;
     filasResultado = filasDb;
   }
 } catch (err) {
@@ -92,8 +87,6 @@ try {
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const marca = resumirMarca(marcaCruda);
-const marcaDias = marcaDeLosDias(dias, marcaFilas);
-const totalSinMarca = marcaDias.reduce((n, d) => n + d.sinMarca, 0);
 const rangoSemanas = { desde: from, hasta: to, hoy: daysAgoDay(0) };
 const semanas = semanasUtilizables(filasResultado, rangoSemanas);
 const listo = veredicto(semanas, rangoSemanas);
@@ -113,10 +106,10 @@ const CARDS = [
   { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), detalle: `${formatPct(resumen.pctAprobadas)} de las revisadas`, title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
   { label: 'Editadas', valor: formatTotal(resumen.editadas), detalle: `${formatPct(resumen.pctEditadas)} de las revisadas`, title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
   {
-    label: 'Marca del agente',
-    valor: formatPct(marca.pctLista),
-    detalle: marca.conMarca ? `A revisar ${formatPct(marca.pctARevisar)} · sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
-    title: '% de las revisadas que el agente marcó como "Lista para publicar" (el resto, "A revisar"); no cuenta las anteriores a la marca',
+    label: 'El agente mandó a revisar',
+    valor: formatPct(marca.pctARevisar),
+    detalle: marca.conMarca ? `El agente aprobó directo ${formatPct(marca.pctLista)} · sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
+    title: 'Lo que marcó el agente al proponer: a revisar o lista para publicar (aprobó directo). Sobre las revisadas que tienen la marca; no cuenta las anteriores a la marca',
   },
   { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
   {
@@ -188,18 +181,6 @@ const CARDS = [
     ) : (
       <p class="muted empty">No hay respuestas revisadas ni pendientes en este rango.</p>
     )}
-  </section>
-
-  <section class="card chart" aria-label="Marca del agente por día">
-    <h2>Marca del agente por día</h2>
-    {resumen.total > 0 ? (
-      <div class="chart-box">
-        <canvas id="marca-dia" data-dias={JSON.stringify(marcaDias)} role="img" aria-label={`Marca del agente por día: ${marca.lista} listas para publicar, ${marca.aRevisar} a revisar y ${totalSinMarca} sin marca`}></canvas>
-      </div>
-    ) : (
-      <p class="muted empty">No hay respuestas revisadas en este rango.</p>
-    )}
-    <p class="muted note-in">Lo que marcó el agente al proponer cada respuesta revisada, por día de revisión (hora de Argentina). «Sin marca»: respuestas de antes de que se guardara la marca.</p>
   </section>
 
   <section class="card chart" aria-label="¿Listo para publicación directa?">
@@ -276,7 +257,7 @@ const CARDS = [
 
 <script>
   import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip } from 'chart.js';
-  import type { MarcaDia, RevisionesDia, SemanaUtilizable } from '../lib/estadisticas';
+  import type { RevisionesDia, SemanaUtilizable } from '../lib/estadisticas';
 
   Chart.register(BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -318,44 +299,6 @@ const CARDS = [
               title: (items) => {
                 const d = dias[items[0].dataIndex];
                 return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.aprobadas + d.editadas} revisadas · ${d.pendientes} pendientes`;
-              },
-            },
-          },
-        },
-      },
-    });
-  }
-
-  // Marca del agente por día: lista / a revisar / sin marca, apiladas.
-  const marcaCanvas = document.querySelector<HTMLCanvasElement>('#marca-dia');
-  if (marcaCanvas) {
-    const dias = JSON.parse(marcaCanvas.dataset.dias ?? '[]') as MarcaDia[];
-    const pctLista = (d: MarcaDia) => (d.lista + d.aRevisar ? ` · ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format((d.lista / (d.lista + d.aRevisar)) * 100)} % listas` : '');
-    new Chart(marcaCanvas, {
-      type: 'bar',
-      data: {
-        labels: dias.map((d) => fecha(d.dia)),
-        datasets: [
-          { label: 'Lista para publicar', data: dias.map((d) => d.lista), backgroundColor: color('--si'), borderRadius: 3 },
-          { label: 'A revisar', data: dias.map((d) => d.aRevisar), backgroundColor: color('--revision'), borderRadius: 3 },
-          { label: 'Sin marca', data: dias.map((d) => d.sinMarca), backgroundColor: color('--sin'), borderRadius: 3 },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
-        scales: {
-          x: { stacked: true, grid: { display: false } },
-          y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
-        },
-        plugins: {
-          legend: { position: 'bottom' },
-          tooltip: {
-            callbacks: {
-              title: (items) => {
-                const d = dias[items[0].dataIndex];
-                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.lista + d.aRevisar + d.sinMarca} revisadas${pctLista(d)}`;
               },
             },
           },

@@ -4,7 +4,7 @@
  * que se dieron directo en ML no pasan por esta tabla y no cuentan.
  */
 import { db } from './db';
-import type { DiaRevisado, FilaResultado, MarcaDia } from '../estadisticas';
+import type { DiaRevisado, FilaResultado } from '../estadisticas';
 
 export interface EstadisticasRevision {
   /** Solo los días con revisiones, en orden; `completarDias` rellena el resto. */
@@ -67,32 +67,6 @@ export async function marcaDelAgente(
       ${desde ? sql`AND revisado_en >= ${desde}` : sql``}
       ${hasta ? sql`AND revisado_en <= ${hasta}` : sql``}`;
   return fila;
-}
-
-/**
- * La marca del agente por día de revisión (hora AR, como `estadisticasDeRevision`):
- * lista (`revision_pedida = false`), a revisar (`true`) y sin marca (null, las de
- * antes de la marca que no entraron en el backfill). Mismas filas, cuentas y rango;
- * solo los días con revisadas, en orden.
- */
-export async function marcaPorDia(
-  meliConnectionIds: number[],
-  { desde, hasta }: { desde?: Date; hasta?: Date },
-): Promise<MarcaDia[]> {
-  if (meliConnectionIds.length === 0) return [];
-  const sql = await db();
-  return sql<MarcaDia[]>`
-    SELECT to_char(revisado_en AT TIME ZONE 'UTC' - interval '3 hours', 'YYYY-MM-DD') AS dia,
-      count(*) FILTER (WHERE revision_pedida = false)::int AS lista,
-      count(*) FILTER (WHERE revision_pedida = true)::int AS "aRevisar",
-      count(*) FILTER (WHERE revision_pedida IS NULL)::int AS "sinMarca"
-    FROM respuesta_agente
-    WHERE meli_connection_id IN ${sql(meliConnectionIds)}
-      AND status IN ('aprobado', 'editado')
-      AND revisado_en IS NOT NULL
-      ${desde ? sql`AND revisado_en >= ${desde}` : sql``}
-      ${hasta ? sql`AND revisado_en <= ${hasta}` : sql``}
-    GROUP BY 1 ORDER BY 1`;
 }
 
 /**
