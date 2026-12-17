@@ -83,3 +83,21 @@ export function clasificarDeterministico(e: EntradaClasificacion): Clasificacion
   if (d === 0) return 'forma';
   return d <= MAX_PALABRAS_RETOQUE ? 'retoque_menor' : 'modelo';
 }
+
+/** Los nombres de las categorías, como en el informe (las que se muestran en la página). */
+export const ETIQUETAS_CLASIFICACION: Record<Clasificacion, string> = {
+  aprobada: 'Aprobada sin cambios',
+  forma: 'Solo forma (saludo, cierre)',
+  retoque_menor: 'Retoque menor',
+  complemento: 'Complemento (el asesor agregó información)',
+  contenido: 'El asesor ajustó el contenido',
+};
+
+/** Los motivos de los ajustes, como en el informe. */
+export const ETIQUETAS_MOTIVO: Record<Motivo, string> = {
+  dato_marcado: 'Faltaba un dato (una medida, un sí o no) y el agente lo dejó marcado para que lo complete el asesor',
+  pidio_dato_innecesario: 'El agente pidió año, versión o chasis y el asesor, por experiencia, pudo responder directo',
+  falto_pedir_dato: 'Hacía falta pedir un dato que el agente no pidió',
+  detalle_util: 'La respuesta era correcta y el asesor sumó un detalle útil',
+  stock_publicacion_tecnica: 'Stock, otra publicación sugerida, aclaraciones técnicas o posventa',
+};

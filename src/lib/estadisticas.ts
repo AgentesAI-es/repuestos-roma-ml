@@ -3,6 +3,8 @@
  * totales a partir de lo que devuelve `server/estadisticas.ts`.
  */
 
+import { CLASIFICACIONES, esUtilizable, MOTIVOS, type Clasificacion, type Motivo } from './clasificacion';
+
 /** Las respuestas del agente revisadas un día (hora AR). */
 export interface RevisionesDia {
   /** "YYYY-MM-DD" */
@@ -129,4 +131,158 @@ export function formatDuracion(ms: number | null): string {
 /** Un % para leer: es-AR, máximo 1 decimal y " %" ("12,5 %"); "—" si no hay (null). */
 export function formatPct(pct: number | null): string {
   return pct == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(pct)} %`;
+}
+
+// ---------------------------------------------------------------------------
+// ¿Listo para publicación directa? Utilizables por semana y resultado de las revisadas.
+// ---------------------------------------------------------------------------
+
+/** Meta (%): utilizables entre las respuestas que el agente marcó "lista para publicar". */
+export const META = 90;
+/** Piso de la banda objetivo del informe (85–90 %): es solo referencia visual, no habilita nada. */
+export const BANDA_MIN = 85;
+/** Mínimo de respuestas marcadas "lista" en la semana para dar un veredicto. */
+export const MIN_MUESTRA = 30;
+
+/** Una fila del agregado: cuántas revisadas hay por semana, clasificación, motivo y marca. */
+export interface FilaResultado {
+  /** Lunes de la semana (hora AR), "YYYY-MM-DD". */
+  semana: string;
+  clasificacion: Clasificacion | null;
+  motivo: Motivo | null;
+  /** false = el agente la marcó "Lista para publicar"; true = "A revisar"; null = sin dato. */
+  revisionPedida: boolean | null;
+  n: number;
+}
+
+export interface SemanaUtilizable {
+  /** Lunes, "YYYY-MM-DD". */
+  semana: string;
+  /** Revisadas clasificadas (las sin clasificar no entran en ningún %). */
+  clasificadas: number;
+  utilizables: number;
+  /** Lo mismo, solo las que el agente marcó "lista". */
+  clasificadasListas: number;
+  utilizablesListas: number;
+  /** null con denominador 0. */
+  pctUtilizable: number | null;
+  pctUtilizableListas: number | null;
+}
+
+export interface ResultadoRevisadas {
+  /** Con los 5 conteos y los totales del rango; los % son sobre las clasificadas. */
+  categorias: { clasificacion: Clasificacion; n: number; pct: number | null }[];
+  clasificadas: number;
+  utilizables: number;
+  pctUtilizables: number | null;
+  sinClasificar: number;
+  /** % sobre las filas que tienen motivo. */
+  motivos: { motivo: Motivo; n: number; pct: number | null }[];
+  conMotivo: number;
+}
+
+const pct = (n: number, d: number) => (d ? (n / d) * 100 : null);
+
+/** Lunes de la semana de un día "YYYY-MM-DD". */
+export function lunesDe(dia: string): string {
+  const ms = aFecha(dia);
+  const dow = (new Date(ms).getUTCDay() + 6) % 7; // lunes = 0
+  return aDia(ms - dow * DIA_MS);
+}
+
+/** El lunes (hora AR, UTC-3 fijo) de la semana de un instante: lo mismo que calcula la consulta. */
+export const semanaAR = (instante: Date): string => lunesDe(aDia(instante.getTime() - MS_AR));
+
+/**
+ * Una semana por lunes entre Desde y Hasta (sin Desde, desde la primera con datos; sin
+ * Hasta, hasta `hoy`). Las semanas sin revisiones quedan con 0 y % null, para que
+ * el gráfico muestre el hueco.
+ */
+export function semanasUtilizables(
+  filas: FilaResultado[],
+  rango: { desde: string; hasta: string; hoy: string },
+): SemanaUtilizable[] {
+  const porSemana = new Map<string, SemanaUtilizable>();
+  for (const f of filas) {
+    if (!f.clasificacion) continue;
+    const s =
+      porSemana.get(f.semana) ??
+      { semana: f.semana, clasificadas: 0, utilizables: 0, clasificadasListas: 0, utilizablesListas: 0, pctUtilizable: null, pctUtilizableListas: null };
+    const util = esUtilizable(f.clasificacion);
+    s.clasificadas += f.n;
+    if (util) s.utilizables += f.n;
+    if (f.revisionPedida === false) {
+      s.clasificadasListas += f.n;
+      if (util) s.utilizablesListas += f.n;
+    }
+    porSemana.set(f.semana, s);
+  }
+  const primera = [...porSemana.keys()].sort()[0];
+  const inicio = rango.desde ? lunesDe(rango.desde) : primera;
+  if (!inicio) return [];
+  const fin = lunesDe(rango.hasta || rango.hoy);
+  const semanas: SemanaUtilizable[] = [];
+  for (let t = aFecha(inicio); t <= aFecha(fin); t += 7 * DIA_MS) {
+    const semana = aDia(t);
+    const s = porSemana.get(semana) ?? { semana, clasificadas: 0, utilizables: 0, clasificadasListas: 0, utilizablesListas: 0, pctUtilizable: null, pctUtilizableListas: null };
+    semanas.push({
+      ...s,
+      pctUtilizable: pct(s.utilizables, s.clasificadas),
+      pctUtilizableListas: pct(s.utilizablesListas, s.clasificadasListas),
+    });
+  }
+  return semanas;
+}
+
+export interface Veredicto {
+  estado: 'listo' | 'todavia_no' | 'sin_datos';
+  /** Lunes de la semana evaluada; null si no hay semana completa. */
+  semana: string | null;
+  pct: number | null;
+  /** Marcadas "lista" en esa semana. */
+  n: number;
+  /** Puntos que faltan para la meta (solo "todavia_no"). */
+  brecha: number | null;
+}
+
+/**
+ * Veredicto sobre la última semana completa del rango: terminó antes de hoy y cae entera
+ * dentro de Desde/Hasta. "Listo" con ≥ META % utilizables entre las marcadas "lista" y al
+ * menos MIN_MUESTRA marcadas; con muestra suficiente y menos, "Todavía no" con la brecha;
+ * con menos de MIN_MUESTRA (o sin semana completa), "Sin datos suficientes".
+ */
+export function veredicto(semanas: SemanaUtilizable[], rango: { desde: string; hasta: string; hoy: string }): Veredicto {
+  const completa = [...semanas].reverse().find((s) => {
+    const domingo = aDia(aFecha(s.semana) + 6 * DIA_MS);
+    return domingo < rango.hoy && (!rango.hasta || domingo <= rango.hasta) && (!rango.desde || s.semana >= rango.desde);
+  });
+  if (!completa) return { estado: 'sin_datos', semana: null, pct: null, n: 0, brecha: null };
+  const { clasificadasListas: n, pctUtilizableListas: p } = completa;
+  if (p == null || n < MIN_MUESTRA) return { estado: 'sin_datos', semana: completa.semana, pct: p, n, brecha: null };
+  if (p >= META) return { estado: 'listo', semana: completa.semana, pct: p, n, brecha: null };
+  return { estado: 'todavia_no', semana: completa.semana, pct: p, n, brecha: META - p };
+}
+
+/** Totales del rango por clasificación y motivo (los % de categorías sobre las clasificadas). */
+export function resultadoRevisadas(filas: FilaResultado[]): ResultadoRevisadas {
+  const porClas = new Map<Clasificacion, number>();
+  const porMotivo = new Map<Motivo, number>();
+  let sinClasificar = 0;
+  for (const f of filas) {
+    if (f.clasificacion) porClas.set(f.clasificacion, (porClas.get(f.clasificacion) ?? 0) + f.n);
+    else sinClasificar += f.n;
+    if (f.motivo) porMotivo.set(f.motivo, (porMotivo.get(f.motivo) ?? 0) + f.n);
+  }
+  const clasificadas = [...porClas.values()].reduce((a, b) => a + b, 0);
+  const utilizables = CLASIFICACIONES.filter(esUtilizable).reduce((a, c) => a + (porClas.get(c) ?? 0), 0);
+  const conMotivo = [...porMotivo.values()].reduce((a, b) => a + b, 0);
+  return {
+    categorias: CLASIFICACIONES.map((c) => ({ clasificacion: c, n: porClas.get(c) ?? 0, pct: pct(porClas.get(c) ?? 0, clasificadas) })),
+    clasificadas,
+    utilizables,
+    pctUtilizables: pct(utilizables, clasificadas),
+    sinClasificar,
+    motivos: MOTIVOS.map((m) => ({ motivo: m, n: porMotivo.get(m) ?? 0, pct: pct(porMotivo.get(m) ?? 0, conMotivo) })),
+    conMotivo,
+  };
 }

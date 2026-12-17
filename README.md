@@ -236,6 +236,16 @@ Desde la bandeja, **Estadísticas** abre un gráfico de barras apiladas (Chart.j
 
 Usa la cuenta (`?connection=`); con más de una conectada, el selector ofrece **Todas las cuentas** (`?connection=todas`), que suma cards, gráfico y pendientes de todas (el tiempo de revisión se calcula sobre las respuestas juntas; no entran las cuentas ya desconectadas). Sin parámetro sigue la cuenta por defecto. Usa el mismo rango Desde/Hasta que la bandeja (15 días por defecto, "Quitar fechas" = todo), aplicado a la fecha de revisión. Sale solo de `respuesta_agente`: lo que se respondió directo en Mercado Libre no cuenta. Sin `DATABASE_URL` la página lo avisa y no muestra datos.
 
+### ¿Listo para publicación directa?
+
+Debajo del gráfico por día, un gráfico de líneas **por semana** (lunes a domingo, hora de Argentina; semanas sin datos quedan como hueco) con dos series: **Utilizables (todas)** (% de las revisadas clasificadas) y **Utilizables entre las marcadas listas** (% de las que el agente marcó "Lista para publicar", `revision_pedida = false`). Eje 0–100 %, banda sombreada **85–90 %** (el objetivo del informe) y línea punteada en la **meta del 90 %**; el tooltip muestra el % y el `n` de cada semana.
+
+- **Regla** (constantes `META = 90`, `BANDA_MIN = 85` y `MIN_MUESTRA = 30` en `src/lib/estadisticas.ts`): "Meta: 90 % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos 30 en la semana." La línea de arriba del gráfico evalúa la **última semana completa** (ya terminada y entera dentro de Desde/Hasta): **Listo** con ≥ 90 % y ≥ 30 marcadas listas; **Todavía no** con la brecha en puntos si hay muestra y no llega; **Sin datos suficientes** con menos de 30 marcadas listas o sin semana completa. Es informativo: no cambia `FORZAR_REVISION` ni habilita nada.
+- **Utilizable** = aprobada sin cambios, solo forma o retoque menor (el complemento no cuenta, como el informe).
+- **Las respuestas sin clasificar se excluyen** de todos los %, de las semanas y del veredicto; se cuentan aparte como "Sin clasificar". Sin ninguna clasificada la página dice "Todavía no hay respuestas clasificadas".
+- **Resultado de las revisadas**: tabla con las 5 categorías (con los nombres del informe), **Utilizables** (cantidad y % de las clasificadas) y **Sin clasificar**. **Motivos de los ajustes**: tabla con los 5 motivos del informe y su % sobre las filas que tienen motivo.
+- Sale de una sola consulta agregada (`filasDeResultado`, `src/lib/server/estadisticas.ts`) sobre las mismas filas, cuentas y rango Desde/Hasta que las cards; la semana se calcula sobre `revisado_en` en UTC-3.
+
 ## Clasificador de ediciones
 
 Cada respuesta revisada se clasifica (columnas `clasificacion`, `motivo`, `clasificacion_confianza`, `clasificacion_modelo` y `clasificado_en` de `respuesta_agente`, migración `0003_clasificacion`; null = sin clasificar):
