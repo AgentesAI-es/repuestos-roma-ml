@@ -14,7 +14,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 ## Tasks
 
 - **T1** — S1 — worker (context backstop) — cards with % and remove "% editadas" — Risk: none — commit: 28c0aec ✅
-- **T2** — S2 — pending — migration 0002 `revision_pedida`, store it in `enviar_respuesta`, mark % in stats — Risk: item 1 (migration) — commit: pending
+- **T2** — S2 — pending — migration 0002 `revision_pedida`, store it in `enviar_respuesta`, mark % in stats — Risk: item 1 (migration) — commit: bd90b44 ✅
 - **T3** — S3, S4 — pending — classifier (deterministic forma/retoque + Jev for complemento/contenido and motivo), migration 0003, classify after review, backfill sweep on deploy, `TYPESAFE_API_KEY` — Risk: items 1, 2, 5 — commit: pending
 - **T4** — S4, S5 — pending — readiness chart + results/motives breakdown — Risk: none — commit: pending
 
@@ -26,4 +26,5 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **L5** — User (verbatim): "Voy a utilizar Openrouter para usar Jev". Evidence: OpenRouter exposes Jev at `POST https://openrouter.ai/api/v1/systemone` (same request shape as TypeSafe's `/v1/systemone`), model `~typesafe/jev-latest` or a pinned `typesafe/jev-1.16`, billed with an OpenRouter key. Plan: plain `fetch` (no SDK dependency) with env `OPENROUTER_API_KEY` and a pinned model constant.
 - **L6** — User decisions: utilizable "Como el informe (sin complemento)"; readiness chart "Por semana".
 - **L7** — T1 evidence: vitest 214 passed / 22 skipped (DB int needs TEST_DATABASE_URL); astro check 0 errors; build OK (worker). Parent removed the leftover "% editadas" card the worker reported as removed. Page not rendered locally (no DATABASE_URL).
+- **L8** — T2 evidence: vitest 219 passed / 25 skipped; DB int 25/25 against postgres:16 (worker and verifier, migrations 0001+0002, re-run idempotent); astro check 0 errors; build OK. Independent verify PASS (5/5; advisory: stats mark and totals are two separate reads). Native review review-6c8c859fd91f821a (risk, reliability) approved and acknowledged.
 - **L4** — Open (resolved in L6): the questionnaire option said utilizable includes "complemento", but the report counts only tal cual + forma + retoque ≤3 palabras. Asked the user.
