@@ -15,6 +15,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **S8** — Agent-mark card (user, verbatim): "En el cuadro Marca del Agente dice 47,5% . Quer seria Marca del agente? Pone El agente mando a revisar [porcentaje] . El agente aprobo directo [porcentaje]" → card label "El agente mandó a revisar" with that %, detail "El agente aprobó directo X % · sobre N con marca".
 - **S9** — (user, verbatim): "El grafico de Marca del agente por dia sacalo." → no per-day mark chart.
 - **S10** — Dates (user, verbatim): "El ordenamiento por fecha , esta por mm//dd/yyyy y tiene que ser dd/mm/yyyy porfa". Native `<input type="date">` follows the browser UI locale (page already has `lang="es"`), so the Desde/Hasta filters need a dd/mm/aaaa text field (with a calendar picker) that still submits `from`/`to` as YYYY-MM-DD; same control in /estadisticas and the bandeja (/) for consistency.
+- **S11** — (user, verbatim): "Se podrá ver el porcentaje de marcadas listas y no enviadas a revision que se terminaron editando ?" User choices: "Solo cambios de contenido" (complemento or contenido; forma and retoque menor do not count), "En el cuadro del agente" → an extra line in the agent-mark card: "De esas, con cambio de contenido: X % (n de N clasificadas)" over the range, classified listas only.
 
 ## Tasks
 
@@ -27,6 +28,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **T6** — S7 — worker (context backstop) — temporary MCP write tool for the agent-mark backfill — Risk: item 2 (first write path through the MCP auth surface), item 1 (writes stored data, null-only) — commit: 3cb22c4 ✅
 - **T7** — S8, S9 — inline — mark card wording, remove per-day mark chart, clearer readiness labels (L19) — Risk: none — commit: pending
 - **T8** — S10 — worker (context backstop) — dd/mm/aaaa date filter in /estadisticas and / — Risk: none — commit: d1fb6b7 ✅
+- **T9** — S11 — inline — content-change % among agent-marked listas in the mark card — Risk: none — commit: pending
 
 ## Log
 
@@ -50,3 +52,4 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **L19** — User (verbatim): "Ahora me gustaria ver por fecha marcada como hace el grafico de barras" and "No se entiende bien La diferencia entre Utilizables entre las marcadas listas y Utilizables (todas)". Done: new stacked bar chart "Marca del agente por día" (Lista para publicar / A revisar / Sin marca, by AR review day, same range and accounts; `marcaPorDia` + `marcaDeLosDias`); readiness lines renamed "Las que el agente marcó listas (meta)" and "Todas las revisadas (referencia)" with a two-item explanation. Evidence: vitest 336/336 with throwaway postgres:17; astro check 0 errors; build OK. Page not rendered locally (no DATABASE_URL).
 - **L20** — User (verbatim): "Vamos por partes. En el cuadro Marca del Agente dice 47,5% . Quer seria Marca del agente? Pone El agente mando a revisar [porcentaje] . El agente aprobo directo [porcentaje] El grafico de Marca del agente por dia sacalo. El ordenamiento por fecha , esta por mm//dd/yyyy y tiene que ser dd/mm/yyyy porfa" → S8-S10. Previewed locally with a throwaway postgres:17 seeded with synthetic rows (account 8).
 - **L21** — T8 evidence (S10): `diaADdMmAaaa`/`ddMmAaaaADia` in format.ts (RED observed: 7 tests failing "is not a function", then green); new `FiltroFecha.astro` (dd/mm/aaaa text + calendar button via showPicker on a hidden rendered date input; submits `from`/`to` as YYYY-MM-DD through a hidden input; invalid typed value does not submit and shows "Fecha inválida: usá dd/mm/aaaa") used by / and /estadisticas; page auto-submit selectors now only `select` (the component submits for dates, no double submit). vitest 303 passed / 37 skipped; astro check 0 errors; build OK. Not verified visually/in a browser (no DB locally).
+- **L22** — T9 evidence: 2 RED (cambiosEnListas not a function) then vitest 305 passed / 37 skipped; astro check 0 errors.

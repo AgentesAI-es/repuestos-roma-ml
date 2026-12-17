@@ -169,6 +169,22 @@ export interface SemanaUtilizable {
   pctUtilizableListas: number | null;
 }
 
+/**
+ * De las revisadas que el agente marcó "Lista para publicar" y ya están clasificadas,
+ * cuántas tuvieron un cambio de contenido: no utilizables (complemento o contenido;
+ * forma y retoque menor no cuentan). Las sin clasificar y las sin marca no entran.
+ */
+export function cambiosEnListas(filas: FilaResultado[]): { clasificadas: number; conCambio: number; pct: number | null } {
+  let clasificadas = 0;
+  let conCambio = 0;
+  for (const f of filas) {
+    if (f.revisionPedida !== false || !f.clasificacion) continue;
+    clasificadas += f.n;
+    if (!esUtilizable(f.clasificacion)) conCambio += f.n;
+  }
+  return { clasificadas, conCambio, pct: clasificadas ? (conCambio / clasificadas) * 100 : null };
+}
+
 export interface ResultadoRevisadas {
   /** Con los 5 conteos y los totales del rango; los % son sobre las clasificadas. */
   categorias: { clasificacion: Clasificacion; n: number; pct: number | null }[];

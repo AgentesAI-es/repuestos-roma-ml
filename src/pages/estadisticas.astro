@@ -6,6 +6,7 @@ import { pendingRows } from '../lib/agent-responses';
 import { ETIQUETAS_CLASIFICACION, ETIQUETAS_MOTIVO } from '../lib/clasificacion';
 import {
   BANDA_MIN,
+  cambiosEnListas,
   completarDias,
   formatDuracion,
   formatPct,
@@ -88,6 +89,7 @@ try {
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const marca = resumirMarca(marcaCruda);
+const cambios = cambiosEnListas(filasResultado);
 const rangoSemanas = { desde: from, hasta: to, hoy: daysAgoDay(0) };
 const semanas = semanasUtilizables(filasResultado, rangoSemanas);
 const listo = veredicto(semanas, rangoSemanas);
@@ -110,7 +112,8 @@ const CARDS = [
     label: 'El agente mandó a revisar',
     valor: formatPct(marca.pctARevisar),
     detalle: marca.conMarca ? `El agente aprobó directo ${formatPct(marca.pctLista)} · sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
-    title: 'Lo que marcó el agente al proponer: a revisar o lista para publicar (aprobó directo). Sobre las revisadas que tienen la marca; no cuenta las anteriores a la marca',
+    detalle2: cambios.clasificadas ? `De esas, con cambio de contenido: ${formatPct(cambios.pct)} (${formatTotal(cambios.conCambio)} de ${formatTotal(cambios.clasificadas)} clasificadas)` : null,
+    title: 'Lo que marcó el agente al proponer: a revisar o lista para publicar (aprobó directo). Sobre las revisadas que tienen la marca; no cuenta las anteriores a la marca. Cambio de contenido: complemento o ajuste de contenido (no cuentan forma ni retoque menor), sobre las listas ya clasificadas',
   },
   { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
   {
@@ -163,6 +166,7 @@ const CARDS = [
         <span class="stat-label">{c.label}</span>
         <span class="stat-value">{c.valor}</span>
         {c.detalle && <span class="stat-detail muted">{c.detalle}</span>}
+        {c.detalle2 && <span class="stat-detail muted">{c.detalle2}</span>}
       </div>
     ))}
   </section>
@@ -383,7 +387,7 @@ const CARDS = [
   .stat { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; }
   .stat-label { font-size: 13px; color: var(--text-muted); }
   .stat-value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .stat-detail { font-size: 12px; }
+  .stat-detail { display: block; font-size: 12px; }
   .stat.aprobadas .stat-value { color: var(--si); }
   .stat.editadas .stat-value { color: var(--revision); }
 

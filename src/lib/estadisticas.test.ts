@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Clasificacion, Motivo } from './clasificacion';
-import { BANDA_MIN, completarDias, formatDuracion, formatPct, lunesDe, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, semanaAR, semanasUtilizables, veredicto, type FilaResultado } from './estadisticas';
+import { BANDA_MIN, cambiosEnListas, completarDias, formatDuracion, formatPct, lunesDe, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, semanaAR, semanasUtilizables, veredicto, type FilaResultado } from './estadisticas';
 
 const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
 const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
@@ -251,6 +251,29 @@ describe('veredicto', () => {
   });
   test('sin semanas: Sin datos suficientes', () => {
     expect(veredicto([], rango)).toEqual({ estado: 'sin_datos', semana: null, pct: null, n: 0, brecha: null });
+  });
+});
+
+describe('cambiosEnListas', () => {
+  const fila = (clasificacion: FilaResultado['clasificacion'], revisionPedida: boolean | null, n: number): FilaResultado => ({ semana: '2026-03-02', clasificacion, motivo: null, revisionPedida, n });
+
+  test('de las marcadas listas y clasificadas, cuántas tuvieron cambio de contenido (complemento o contenido)', () => {
+    const r = cambiosEnListas([
+      fila('aprobada', false, 5),
+      fila('forma', false, 1),
+      fila('retoque_menor', false, 2),
+      fila('complemento', false, 3),
+      fila('contenido', false, 9),
+      { ...fila('contenido', false, 1), semana: '2026-03-09' }, // otra semana: también cuenta
+      fila(null, false, 7), // sin clasificar: no entra
+      fila('contenido', true, 50), // a revisar: no entra
+      fila('contenido', null, 50), // sin marca: no entra
+    ]);
+    expect(r).toEqual({ clasificadas: 21, conCambio: 13, pct: (13 / 21) * 100 });
+  });
+
+  test('sin listas clasificadas: el % no existe (null)', () => {
+    expect(cambiosEnListas([fila(null, false, 3), fila('contenido', true, 2)])).toEqual({ clasificadas: 0, conCambio: 0, pct: null });
   });
 });
 
