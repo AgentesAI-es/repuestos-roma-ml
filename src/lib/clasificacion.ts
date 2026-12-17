@@ -1,8 +1,10 @@
 /**
  * Clasificación de lo que hizo la persona que revisó una respuesta del agente.
- * Módulo puro (sin I/O): la parte determinística (aprobada, solo forma, retoque
- * menor). Lo que no se resuelve acá lo decide el modelo (`server/jev.ts`).
+ * Módulo puro (sin I/O): la parte determinística (aprobada, marcadores sin
+ * completar, solo forma, retoque menor). Lo que no se resuelve acá lo decide el
+ * modelo (`server/jev.ts`).
  */
+import { encontrarMarcadores } from './marcadores';
 
 export const CLASIFICACIONES = ['aprobada', 'forma', 'retoque_menor', 'complemento', 'contenido'] as const;
 export type Clasificacion = (typeof CLASIFICACIONES)[number];
@@ -16,6 +18,9 @@ export const MOTIVOS = [
   'stock_publicacion_tecnica',
 ] as const;
 export type Motivo = (typeof MOTIVOS)[number];
+
+/** Los motivos que le pregunta Jev: `dato_marcado` y `detalle_util` se deciden por regla. */
+export const MOTIVOS_JEV = ['pidio_dato_innecesario', 'falto_pedir_dato', 'stock_publicacion_tecnica'] as const satisfies readonly Motivo[];
 
 /** Retocó en hasta 3 palabras (el informe). */
 export const MAX_PALABRAS_RETOQUE = 3;
@@ -76,12 +81,24 @@ export interface EntradaClasificacion {
   enviada: string;
 }
 
-/** `'modelo'`: las reglas no alcanzan (más de 3 palabras de diferencia) y lo decide el modelo. */
-export function clasificarDeterministico(e: EntradaClasificacion): Clasificacion | 'modelo' {
-  if (e.status === 'aprobado') return 'aprobada';
+export interface ResultadoReglas {
+  clasificacion: Clasificacion;
+  /** Solo `dato_marcado` (propuesta con marcadores `[..]`); el resto de las reglas no tiene motivo. */
+  motivo: Motivo | null;
+}
+
+/**
+ * Orden: aprobada; propuesta con marcadores (contenido / `dato_marcado`, sin
+ * importar cuánto se editó: si el agente deja un placeholder es porque falta un
+ * dato); forma; retoque menor.
+ * `'modelo'`: las reglas no alcanzan (más de 3 palabras de diferencia) y lo decide el modelo.
+ */
+export function clasificarDeterministico(e: EntradaClasificacion): ResultadoReglas | 'modelo' {
+  if (e.status === 'aprobado') return { clasificacion: 'aprobada', motivo: null };
+  if (encontrarMarcadores(e.propuesta).length > 0) return { clasificacion: 'contenido', motivo: 'dato_marcado' };
   const d = distanciaPalabras(palabrasDelCuerpo(e.propuesta), palabrasDelCuerpo(e.enviada));
-  if (d === 0) return 'forma';
-  return d <= MAX_PALABRAS_RETOQUE ? 'retoque_menor' : 'modelo';
+  if (d === 0) return { clasificacion: 'forma', motivo: null };
+  return d <= MAX_PALABRAS_RETOQUE ? { clasificacion: 'retoque_menor', motivo: null } : 'modelo';
 }
 
 /** Los nombres de las categorías, como en el informe (las que se muestran en la página). */

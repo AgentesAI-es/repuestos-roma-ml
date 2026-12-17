@@ -88,6 +88,20 @@ test('editada solo de forma o con retoque menor: reglas, sin modelo (aunque no h
   expect(jev).not.toHaveBeenCalled();
 });
 
+test('propuesta con marcador: contenido / dato_marcado por reglas, sin modelo ni ML (aunque no haya clave)', async () => {
+  setEnv({ OPENROUTER_API_KEY: undefined });
+  const corta = fila({ status: 'editado', respuestaPropuesta: 'Sí. ¿Es de [Sí/No] aire?', respuestaEnviada: 'Sí. ¿Es de si aire?' });
+  const grande = editadaGrande({ respuestaPropuesta: 'Sí, le va. Mide [medida].' });
+  expect(await clasificarFila(corta)).toBe('reglas');
+  expect(await clasificarFila(grande)).toBe('reglas');
+  expect(guardar.mock.calls.map((c) => c[1])).toEqual([
+    { clasificacion: 'contenido', motivo: 'dato_marcado', confianza: null, modelo: 'reglas' },
+    { clasificacion: 'contenido', motivo: 'dato_marcado', confianza: null, modelo: 'reglas' },
+  ]);
+  expect(jev).not.toHaveBeenCalled();
+  expect(ml).not.toHaveBeenCalled();
+});
+
 test('edición grande: pregunta a Jev con el texto del comprador y guarda clase, motivo y confianza', async () => {
   const f = editadaGrande();
   expect(await clasificarFila(f)).toBe('modelo');

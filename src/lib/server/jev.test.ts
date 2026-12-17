@@ -56,13 +56,11 @@ test('pega a /api/v1/decisions con la clave, el modelo configurado y las dos pre
     contenido: 'El asesor cambió o corrigió el contenido de la respuesta del agente',
   });
   expect(body.questions.motivo).toMatchObject({ type: 'choice' });
+  expect(Object.keys(body.questions.motivo.criteria)).toEqual(['pidio_dato_innecesario', 'falto_pedir_dato', 'stock_publicacion_tecnica']);
   expect(body.questions.motivo.criteria).toEqual({
-    dato_marcado:
-      'Faltaba un dato (una medida, un sí o no) y el agente lo dejó marcado para que lo complete el asesor',
     pidio_dato_innecesario:
       'El agente pidió año, versión o chasis y el asesor, por experiencia, pudo responder directo',
     falto_pedir_dato: 'Hacía falta pedir un dato que el agente no pidió',
-    detalle_util: 'La respuesta era correcta y el asesor sumó un detalle útil',
     stock_publicacion_tecnica: 'Stock, otra publicación sugerida, aclaraciones técnicas o posventa',
   });
 });
@@ -96,6 +94,27 @@ test('devuelve la clase, el motivo, la confianza del resultado y el modelo que r
   });
 });
 
+test('complemento: el motivo es detalle_util por regla, diga lo que diga el motivo de Jev', async () => {
+  for (const motivo of [choice('stock_publicacion_tecnica', { confidence: 0.9 }), choice('inventado'), { type: 'refusal' }, undefined]) {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(ok(choice('complemento', { confidence: 0.8 }), motivo));
+    expect(await clasificarConJev(entrada)).toEqual({
+      clasificacion: 'complemento',
+      motivo: 'detalle_util',
+      confianza: 0.8,
+      modelo: 'typesafe/jev-1.16',
+    });
+  }
+});
+
+test('contenido: el motivo es el de Jev; dato_marcado y detalle_util no son válidos', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(ok(choice('contenido', { confidence: 0.7 }), choice('stock_publicacion_tecnica')));
+  expect(await clasificarConJev(entrada)).toMatchObject({ clasificacion: 'contenido', motivo: 'stock_publicacion_tecnica' });
+  for (const invalido of ['detalle_util', 'dato_marcado']) {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(ok(choice('contenido'), choice(invalido)));
+    expect(await clasificarConJev(entrada), invalido).toBeNull();
+  }
+});
+
 test('sin `model` en la respuesta se guarda el JEV_MODEL configurado; sin confidence, null', async () => {
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok(choice('complemento'), choice('detalle_util'), { model: undefined }));
   expect(await clasificarConJev(entrada)).toEqual({
@@ -109,12 +128,12 @@ test('sin `model` en la respuesta se guarda el JEV_MODEL configurado; sin confid
 test('refusal, clave ausente, tipo inesperado u opción desconocida: no respondió (null), nunca adivina', async () => {
   const casos: [string, Response][] = [
     ['refusal en resultado', ok({ type: 'refusal' })],
-    ['refusal en motivo', ok(undefined, { type: 'refusal' })],
-    ['sin motivo', Response.json({ answers: { resultado: choice('complemento', { confidence: 0.9 }) } })],
+    ['contenido con refusal en motivo', ok(choice('contenido'), { type: 'refusal' })],
+    ['contenido sin motivo', Response.json({ answers: { resultado: choice('contenido', { confidence: 0.9 }) } })],
     ['tipo inesperado', ok({ type: 'score', score: 3 })],
     ['sin type', ok({ choice: 'complemento', confidence: 0.9 })],
     ['resultado fuera de las opciones', ok(choice('otra', { confidence: 0.9 }))],
-    ['motivo fuera de las opciones', ok(undefined, choice('inventado'))],
+    ['contenido con motivo fuera de las opciones', ok(choice('contenido'), choice('inventado'))],
     ['answers vacío', Response.json({ answers: {} })],
   ];
   for (const [nombre, respuesta] of casos) {

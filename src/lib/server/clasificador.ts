@@ -2,9 +2,10 @@
  * Clasifica lo que hizo quien revisó una respuesta del agente (ver
  * `clasificacion.ts` para las categorías) y lo guarda en `respuesta_agente`.
  *
- * Primero las reglas (aprobada, forma, retoque menor); solo las ediciones
- * grandes van al modelo (Jev, `jev.ts`), que decide complemento o contenido y
- * el motivo. Dos disparadores: al resolver una revisión (`clasificarFila`, en
+ * Primero las reglas (aprobada, marcadores sin completar = contenido/dato_marcado,
+ * forma, retoque menor); solo las ediciones grandes sin marcadores van al modelo
+ * (Jev, `jev.ts`), que decide complemento (motivo detalle_util, por regla) o
+ * contenido (y su motivo). Dos disparadores: al resolver una revisión (`clasificarFila`, en
  * segundo plano) y un barrido de las ya revisadas al arrancar
  * (`barrerSinClasificar`). Nunca se pisa una clasificación ni se adivina una
  * clase: si el modelo falla o no hay clave, la fila queda sin clasificar.
@@ -43,8 +44,8 @@ export async function clasificarFila(fila: FilaRevision): Promise<ResultadoFila>
   });
   if (reglas !== 'modelo') {
     const escrita = await repo.guardarClasificacion(fila.id, {
-      clasificacion: reglas,
-      motivo: null,
+      clasificacion: reglas.clasificacion,
+      motivo: reglas.motivo,
       confianza: null,
       modelo: 'reglas',
     });

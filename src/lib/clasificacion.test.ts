@@ -8,10 +8,45 @@ import {
   palabrasDelCuerpo,
 } from './clasificacion';
 
-const editado = (propuesta: string, enviada: string) => clasificarDeterministico({ status: 'editado', propuesta, enviada });
+const reglasEditado = (propuesta: string, enviada: string) => clasificarDeterministico({ status: 'editado', propuesta, enviada });
+// Solo la clase (o 'modelo'); el motivo se prueba aparte.
+const editado = (propuesta: string, enviada: string) => {
+  const r = reglasEditado(propuesta, enviada);
+  return r === 'modelo' ? r : r.clasificacion;
+};
 
 test('aprobado: aprobada, sin mirar los textos', () => {
-  expect(clasificarDeterministico({ status: 'aprobado', propuesta: 'Sí, le va.', enviada: 'Sí, le va.' })).toBe('aprobada');
+  expect(clasificarDeterministico({ status: 'aprobado', propuesta: 'Sí, le va.', enviada: 'Sí, le va.' })).toEqual({
+    clasificacion: 'aprobada',
+    motivo: null,
+  });
+});
+
+test('propuesta con marcador editado a 1 palabra: contenido / dato_marcado (no retoque menor)', () => {
+  expect(reglasEditado('Sí, le va. ¿Es de [Sí/No] aire?', 'Sí, le va. ¿Es de si aire?')).toEqual({
+    clasificacion: 'contenido',
+    motivo: 'dato_marcado',
+  });
+  expect(reglasEditado('El ancho es [medida].', 'El ancho es 15.')).toEqual({ clasificacion: 'contenido', motivo: 'dato_marcado' });
+});
+
+test('propuesta con marcador y una edición grande: también contenido / dato_marcado, sin modelo', () => {
+  expect(
+    reglasEditado('Tenemos stock. Mide [medida].', 'Tenemos stock, mide 15 mm, rosca fina y viene con juntas y tornillos nuevos'),
+  ).toEqual({ clasificacion: 'contenido', motivo: 'dato_marcado' });
+});
+
+test('un marcador que quedó igual en lo enviado, o solo un link con corchetes, se trata según el marcador de la propuesta', () => {
+  expect(reglasEditado('Mide [medida].', 'Mide [medida].')).toEqual({ clasificacion: 'contenido', motivo: 'dato_marcado' });
+  expect(reglasEditado('Ver https://ml.com/p?f[marca]=x ok', 'Ver https://ml.com/p?f[marca]=x ok')).toEqual({
+    clasificacion: 'forma',
+    motivo: null,
+  });
+});
+
+test('sin marcadores: forma y retoque menor siguen sin motivo', () => {
+  expect(reglasEditado('Sí, le va al Golf 94.', 'Sí, le va al Golf 94.')).toEqual({ clasificacion: 'forma', motivo: null });
+  expect(reglasEditado('Sí, le va al Golf 94.', 'Sí, le va al Golf 95.')).toEqual({ clasificacion: 'retoque_menor', motivo: null });
 });
 
 test('editado con el mismo texto: solo forma', () => {

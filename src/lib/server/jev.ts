@@ -4,14 +4,16 @@
  * no resuelven.
  *
  * Un pedido por fila con dos preguntas Choice en paralelo (fan-out especulativo):
- * `resultado` (complemento o contenido) y `motivo` (cuál de los 5 motivos si fuera
- * un ajuste de contenido). Nunca se adivina una clase: si el modelo se niega
- * (`refusal`), falta una respuesta, el tipo es otro o la opción no existe, devuelve
- * null (fila sin clasificar). Sin clave, con error de red o HTTP, o con un cuerpo
+ * `resultado` (complemento o contenido) y `motivo` (cuál de los 3 motivos si fuera
+ * un ajuste de contenido). El complemento siempre lleva `detalle_util` (por regla;
+ * se ignora la respuesta de `motivo`) y `dato_marcado` ya lo decidieron las reglas.
+ * Nunca se adivina una clase: si el modelo se niega (`refusal`), falta una
+ * respuesta (el motivo solo si el resultado es contenido), el tipo es otro o la
+ * opción no existe, devuelve null (fila sin clasificar). Sin clave, con error de red o HTTP, o con un cuerpo
  * que no es una respuesta de Decisions, tira `JevError`.
  */
 import { JEV_MODEL, OPENROUTER_API_KEY, OPENROUTER_TIMEOUT_MS, OPENROUTER_URL } from 'astro:env/server';
-import { MOTIVOS, type Clasificacion, type Motivo } from '../clasificacion';
+import { MOTIVOS_JEV, type Clasificacion, type Motivo } from '../clasificacion';
 
 /** `OPENROUTER_URL` sin barra final + el camino de la API de Decisions. */
 export const urlDeDecisiones = () => `${OPENROUTER_URL.replace(/[/]+$/, '')}/api/v1/decisions`;
@@ -44,7 +46,7 @@ const RESULTADOS = {
   contenido: 'El asesor cambió o corrigió el contenido de la respuesta del agente',
 } as const;
 
-// Mismo orden que `MOTIVOS` (los códigos de la migración 0003).
+// Códigos de la migración 0003, con las descripciones del informe.
 const DESCRIPCION_MOTIVO: Record<Motivo, string> = {
   dato_marcado: 'Faltaba un dato (una medida, un sí o no) y el agente lo dejó marcado para que lo complete el asesor',
   pidio_dato_innecesario: 'El agente pidió año, versión o chasis y el asesor, por experiencia, pudo responder directo',
@@ -63,7 +65,7 @@ const PREGUNTAS = {
   motivo: {
     type: 'choice',
     instructions: 'Si el asesor ajustó la respuesta del agente, ¿cuál fue el motivo principal?',
-    criteria: Object.fromEntries(MOTIVOS.map((m) => [m, DESCRIPCION_MOTIVO[m]])),
+    criteria: Object.fromEntries(MOTIVOS_JEV.map((m) => [m, DESCRIPCION_MOTIVO[m]])),
   },
 };
 
@@ -111,12 +113,17 @@ export async function clasificarConJev(entrada: EntradaJev): Promise<ResultadoJe
   if (!answers || typeof answers !== 'object') throw new JevError('Jev: la respuesta no trae answers');
 
   const resultado = elegida(answers as Record<string, Respuesta>, 'resultado', Object.keys(RESULTADOS));
-  const motivo = elegida(answers as Record<string, Respuesta>, 'motivo', MOTIVOS);
-  if (!resultado || !motivo) return null;
+  if (!resultado) return null;
+  // Complemento = detalle útil, por regla; el motivo de Jev solo cuenta si es contenido.
+  const motivo =
+    resultado.choice === 'complemento'
+      ? 'detalle_util'
+      : elegida(answers as Record<string, Respuesta>, 'motivo', MOTIVOS_JEV)?.choice;
+  if (!motivo) return null;
 
   return {
     clasificacion: resultado.choice as ResultadoJev['clasificacion'],
-    motivo: motivo.choice as Motivo,
+    motivo: motivo as Motivo,
     confianza: resultado.confidence,
     modelo: typeof json?.model === 'string' && json.model ? json.model : JEV_MODEL,
   };
