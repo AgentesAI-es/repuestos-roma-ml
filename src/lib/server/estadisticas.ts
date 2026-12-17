@@ -70,10 +70,10 @@ export async function marcaDelAgente(
 }
 
 /**
- * Las revisadas del rango agrupadas por semana (lunes, hora AR), clasificación, motivo y
+ * Las revisadas del rango agrupadas por día (hora AR), clasificación, motivo y
  * marca del agente: un solo agregado, mismas filas, cuentas y rango que
  * `estadisticasDeRevision`. `clasificacion` null = sin clasificar. El armado de %,
- * semanas vacías y veredicto está en `lib/estadisticas.ts`.
+ * días vacíos y veredicto está en `lib/estadisticas.ts`.
  */
 export async function filasDeResultado(
   meliConnectionIds: number[],
@@ -81,10 +81,9 @@ export async function filasDeResultado(
 ): Promise<FilaResultado[]> {
   if (meliConnectionIds.length === 0) return [];
   const sql = await db();
-  // date_trunc('week') arranca en lunes; sobre la hora AR (UTC-3 fijo), así el domingo 23:30 AR
-  // es de la semana que termina y el lunes 00:30 AR de la que empieza.
+  // El día en hora AR (UTC-3 fijo, igual que `estadisticasDeRevision`): las 23:30 AR son de ese día.
   return sql<FilaResultado[]>`
-    SELECT to_char(date_trunc('week', revisado_en AT TIME ZONE 'UTC' - interval '3 hours'), 'YYYY-MM-DD') AS semana,
+    SELECT to_char(revisado_en AT TIME ZONE 'UTC' - interval '3 hours', 'YYYY-MM-DD') AS dia,
       clasificacion, motivo, revision_pedida AS "revisionPedida", count(*)::int AS n
     FROM respuesta_agente
     WHERE meli_connection_id IN ${sql(meliConnectionIds)}

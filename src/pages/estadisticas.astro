@@ -8,6 +8,7 @@ import {
   BANDA_MIN,
   cambiosEnListas,
   completarDias,
+  diasUtilizables,
   formatDuracion,
   formatPct,
   META,
@@ -16,7 +17,6 @@ import {
   resultadoRevisadas,
   resumir,
   resumirMarca,
-  semanasUtilizables,
   veredicto,
   type FilaResultado,
   type RevisionesDia,
@@ -90,11 +90,11 @@ const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const marca = resumirMarca(marcaCruda);
 const cambios = cambiosEnListas(filasResultado);
-const rangoSemanas = { desde: from, hasta: to, hoy: daysAgoDay(0) };
-const semanas = semanasUtilizables(filasResultado, rangoSemanas);
-const listo = veredicto(semanas, rangoSemanas);
+// Los mismos días que "Respuestas por día": los dos ejes x coinciden.
+const diasListo = diasUtilizables(filasResultado, dias.map((d) => d.dia));
+const listo = veredicto(diasListo);
 const resultado = resultadoRevisadas(filasResultado);
-const fechaSemana = (lunes: string) => `${lunes.slice(8, 10)}/${lunes.slice(5, 7)}`;
+const fechaCorta = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
 const VEREDICTO = {
   listo: { texto: 'Listo', clase: 'listo' },
   todavia_no: { texto: 'Todavía no', clase: 'todavia' },
@@ -188,30 +188,30 @@ const CARDS = [
 
   <section class="card chart" aria-label="¿Listo para publicación directa?">
     <h2>¿Listo para publicación directa?</h2>
-    <p class="regla muted">Meta: {META} % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos {MIN_MUESTRA} en la semana.</p>
+    <p class="regla muted">Meta: {META} % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos {MIN_MUESTRA} en el rango.</p>
     <p class="veredicto" data-estado={listo.estado}>
       <span class:list={['badge', VEREDICTO.clase]}>{VEREDICTO.texto}</span>
-      {listo.semana ? (
+      {listo.desde && listo.hasta ? (
         <span>
-          Semana del {fechaSemana(listo.semana)}: {formatPct(listo.pct)} utilizables entre {formatTotal(listo.n)} marcadas listas
+          Del {fechaCorta(listo.desde)} al {fechaCorta(listo.hasta)}: {formatPct(listo.pct)} utilizables entre {formatTotal(listo.n)} marcadas listas
           {listo.estado === 'todavia_no' && <> · faltan {formatPct(listo.brecha)} para la meta</>}
           {listo.estado === 'sin_datos' && <> · hacen falta al menos {MIN_MUESTRA}</>}
         </span>
       ) : (
-        <span>No hay una semana completa dentro del rango (de lunes a domingo, ya terminada).</span>
+        <span>No hay días en el rango seleccionado.</span>
       )}
     </p>
     {resultado.clasificadas > 0 ? (
       <div class="chart-box">
-        <canvas id="listo-directo" data-semanas={JSON.stringify(semanas)} data-meta={META} data-banda-min={BANDA_MIN} role="img" aria-label={`Utilizables por semana, con la banda objetivo de ${BANDA_MIN} a ${META} %`}></canvas>
+        <canvas id="listo-directo" data-dias={JSON.stringify(diasListo)} data-meta={META} data-banda-min={BANDA_MIN} role="img" aria-label={`Utilizables por día, con la banda objetivo de ${BANDA_MIN} a ${META} %`}></canvas>
       </div>
     ) : (
       <p class="muted empty">Todavía no hay respuestas clasificadas.</p>
     )}
-    <p class="muted note-in">Cada línea es el % de respuestas utilizables por semana. Utilizable = aprobada sin cambios, solo forma o retoque menor; el complemento no cuenta.</p>
+    <p class="muted note-in">Cada línea es el % de respuestas utilizables por día del rango seleccionado (hora de Argentina). Utilizable = aprobada sin cambios, solo forma o retoque menor; el complemento no cuenta.</p>
     <ul class="muted note-in leyenda">
-      <li><strong>Las que el agente marcó listas</strong> (verde): solo las respuestas que el agente dio por «Lista para publicar». Es la que decide la meta: con publicación directa, solo esas saldrían sin revisión.</li>
-      <li><strong>Todas las revisadas</strong> (amarilla): también las que el agente mandó a revisar. Es una referencia de la calidad general; no cuenta para la meta.</li>
+      <li><strong>Utilizables (según agente)</strong> (verde): solo las que el agente marcó «Lista para publicar». Es la que decide la meta.</li>
+      <li><strong>Utilizables (todas)</strong> (amarilla): todas las revisadas, también las que el agente mandó a revisar. Solo referencia; no cuenta para la meta.</li>
     </ul>
     <p class="muted note-in">Lunes a domingo, hora de Argentina, sobre las revisadas ya clasificadas: las sin clasificar no entran en ningún %. Banda sombreada: {BANDA_MIN}–{META} %.</p>
   </section>
@@ -260,7 +260,7 @@ const CARDS = [
 
 <script>
   import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip } from 'chart.js';
-  import type { RevisionesDia, SemanaUtilizable } from '../lib/estadisticas';
+  import type { DiaUtilizable, RevisionesDia } from '../lib/estadisticas';
 
   Chart.register(BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -310,10 +310,10 @@ const CARDS = [
     });
   }
 
-  // ¿Listo para publicación directa?: % utilizable por semana, con la banda 85–90 % y la meta.
+  // ¿Listo para publicación directa?: % utilizable por día, con la banda 85–90 % y la meta.
   const listoCanvas = document.querySelector<HTMLCanvasElement>('#listo-directo');
   if (listoCanvas) {
-    const semanas = JSON.parse(listoCanvas.dataset.semanas ?? '[]') as SemanaUtilizable[];
+    const diasListo = JSON.parse(listoCanvas.dataset.dias ?? '[]') as DiaUtilizable[];
     const meta = Number(listoCanvas.dataset.meta);
     const bandaMin = Number(listoCanvas.dataset.bandaMin);
     const pct = (v: number) => `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(v)} %`;
@@ -344,10 +344,10 @@ const CARDS = [
     new Chart(listoCanvas, {
       type: 'line',
       data: {
-        labels: semanas.map((s) => `Sem. ${fecha(s.semana)}`),
+        labels: diasListo.map((d) => fecha(d.dia)),
         datasets: [
-          { label: 'Las que el agente marcó listas (meta)', data: semanas.map((s) => s.pctUtilizableListas), borderColor: color('--si'), backgroundColor: color('--si'), tension: 0.2, spanGaps: false },
-          { label: 'Todas las revisadas (referencia)', data: semanas.map((s) => s.pctUtilizable), borderColor: color('--revision'), backgroundColor: color('--revision'), tension: 0.2, spanGaps: false },
+          { label: 'Utilizables (según agente)', data: diasListo.map((d) => d.pctUtilizableListas), borderColor: color('--si'), backgroundColor: color('--si'), tension: 0.2, spanGaps: false },
+          { label: 'Utilizables (todas)', data: diasListo.map((d) => d.pctUtilizable), borderColor: color('--revision'), backgroundColor: color('--revision'), tension: 0.2, spanGaps: false },
         ],
       },
       options: {
@@ -362,10 +362,10 @@ const CARDS = [
           legend: { position: 'bottom' },
           tooltip: {
             callbacks: {
-              title: (items) => `Semana del ${fecha(semanas[items[0].dataIndex].semana)}/${semanas[items[0].dataIndex].semana.slice(0, 4)}`,
+              title: (items) => `${fecha(diasListo[items[0].dataIndex].dia)}/${diasListo[items[0].dataIndex].dia.slice(0, 4)}`,
               label: (item) => {
-                const s = semanas[item.dataIndex];
-                const n = item.datasetIndex === 0 ? s.clasificadasListas : s.clasificadas;
+                const d = diasListo[item.dataIndex];
+                const n = item.datasetIndex === 0 ? d.clasificadasListas : d.clasificadas;
                 const v = item.parsed.y;
                 return `${item.dataset.label}: ${v == null ? 'sin datos' : pct(v)} utilizables (n = ${n})`;
               },
