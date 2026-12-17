@@ -13,7 +13,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 
 ## Tasks
 
-- **T1** — S1 — worker (context backstop) — cards with % and remove "% editadas" — Risk: none — commit: pending
+- **T1** — S1 — worker (context backstop) — cards with % and remove "% editadas" — Risk: none — commit: 28c0aec ✅
 - **T2** — S2 — pending — migration 0002 `revision_pedida`, store it in `enviar_respuesta`, mark % in stats — Risk: item 1 (migration) — commit: pending
 - **T3** — S3, S4 — pending — classifier (deterministic forma/retoque + Jev for complemento/contenido and motivo), migration 0003, classify after review, backfill sweep on deploy, `TYPESAFE_API_KEY` — Risk: items 1, 2, 5 — commit: pending
 - **T4** — S4, S5 — pending — readiness chart + results/motives breakdown — Risk: none — commit: pending
