@@ -31,7 +31,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **T7** — S8, S9 — inline — mark card wording, remove per-day mark chart, clearer readiness labels (L19) — Risk: none — commit: pending
 - **T8** — S10 — worker (context backstop) — dd/mm/aaaa date filter in /estadisticas and / — Risk: none — commit: d1fb6b7 ✅
 - **T9** — S11 — inline — content-change % among agent-marked listas in the mark card — Risk: none — commit: pending
-- **T10** — S12, S13 — worker (context backstop) — readiness chart per day of the selected range, verdict over the range, line names — Risk: none — commit: pending
+- **T10** — S12, S13 — worker (context backstop) — readiness chart per day of the selected range, verdict over the range, line names — Risk: none — commit: df2e533 ✅
 
 ## Log
 
@@ -59,3 +59,4 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **L23** — User correction for S11 (quoted in S11): moved from the card to the "Resultado de las revisadas" table.
 - **L24** — User (verbatim): "Mejor sacalo de ahi y pone una tarjeta al lado de El agente mandó a revisar (en esta saca lo del agente aprobó) . Y la tarjeta de al lado que diga El agente aprobó directo x% y abajo de esta de esas x% fueron editadas." → S8/S11 now: card "El agente mandó a revisar" (% + "sobre N con marca"), next card "El agente aprobó directo" (% + "De esas, X % fueron editadas por contenido"); row removed from the results table.
 - **L25** — User (verbatim): "En la explicacion de Listo para publicar, pone como antes. Utilizables (todas). Utilizables (segun agente). El grafico no debe ser de lunes a domingo, mas bien segun el rango de fecha del selector, creo que por default esta 1 semana ." → S12, S13, T10.
+- **L26** — T10 evidence (S12, S13): 10 RED (diasUtilizables/veredicto per day, range verdict) then vitest 44/44 in estadisticas.test.ts; full suite 301 passed / 37 skipped, with a throwaway postgres:17 (t10-test-pg, stopped) 338/338 (int 37/37, 23:30 AR boundary kept on day grouping); astro check 0 errors; build OK. Removed lunesDe/semanaAR/semanasUtilizables; field semana → dia. Page not rendered locally: chart look unverified.
