@@ -22,6 +22,8 @@ export interface ResumenRevisiones {
   total: number;
   aprobadas: number;
   editadas: number;
+  /** % del total aprobado tal cual; null sin revisiones. */
+  pctAprobadas: number | null;
   /** % del total que hubo que corregir; null sin revisiones. */
   pctEditadas: number | null;
 }
@@ -79,7 +81,13 @@ export function resumir(dias: DiaRevisado[]): ResumenRevisiones {
   const aprobadas = dias.reduce((n, d) => n + d.aprobadas, 0);
   const editadas = dias.reduce((n, d) => n + d.editadas, 0);
   const total = aprobadas + editadas;
-  return { total, aprobadas, editadas, pctEditadas: total ? (editadas / total) * 100 : null };
+  return {
+    total,
+    aprobadas,
+    editadas,
+    pctAprobadas: total ? (aprobadas / total) * 100 : null,
+    pctEditadas: total ? (editadas / total) * 100 : null,
+  };
 }
 
 /** Una duración para leer: "< 1 min", "45 min", "2 h 15 min", "1 d 2 h"; "—" si no hay. */
@@ -92,4 +100,9 @@ export function formatDuracion(ms: number | null): string {
   if (h < 24) return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
   const d = Math.floor(h / 24);
   return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
+}
+
+/** Un % para leer: es-AR, máximo 1 decimal y " %" ("12,5 %"); "—" si no hay (null). */
+export function formatPct(pct: number | null): string {
+  return pct == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(pct)} %`;
 }

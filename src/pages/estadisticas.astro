@@ -2,7 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import { pendingRows } from '../lib/agent-responses';
-import { completarDias, formatDuracion, pendientesPorDia, resumir, type RevisionesDia } from '../lib/estadisticas';
+import { completarDias, formatDuracion, formatPct, pendientesPorDia, resumir, type RevisionesDia } from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
@@ -64,15 +64,13 @@ try {
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const totalPendientes = dias.reduce((n, d) => n + d.pendientes, 0);
-const pct = resumen.pctEditadas == null ? '—' : `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(resumen.pctEditadas)} %`;
 const bandejaHref = `/?${new URLSearchParams({ ...(connectionId && !todas ? { connection: String(connectionId) } : {}), from, to })}`;
 const quitarFechasHref = `?${new URLSearchParams({ ...(todas ? { connection: 'todas' } : connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
 
 const CARDS = [
   { label: 'Revisadas', valor: formatTotal(resumen.total), title: 'Respuestas del agente aprobadas o editadas en el rango' },
-  { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
-  { label: 'Editadas', valor: formatTotal(resumen.editadas), title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
-  { label: '% editadas', valor: pct, title: 'Del total revisado, cuántas hubo que corregir' },
+  { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), detalle: `${formatPct(resumen.pctAprobadas)} de las revisadas`, title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
+  { label: 'Editadas', valor: formatTotal(resumen.editadas), detalle: `${formatPct(resumen.pctEditadas)} de las revisadas`, title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
   { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
   {
     label: 'Tiempo de revisión',

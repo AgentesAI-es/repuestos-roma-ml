@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { completarDias, formatDuracion, pendientesPorDia, resumir } from './estadisticas';
+import { completarDias, formatDuracion, formatPct, pendientesPorDia, resumir } from './estadisticas';
 
 const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
 const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
@@ -41,17 +41,24 @@ describe('completarDias', () => {
 });
 
 describe('resumir', () => {
-  test('totales y % editadas del rango', () => {
+  test('totales y % aprobadas / editadas del rango', () => {
     expect(resumir([dia('2026-03-01', 3, 1), dia('2026-03-02', 4, 0)])).toEqual({
       total: 8,
       aprobadas: 7,
       editadas: 1,
+      pctAprobadas: 87.5,
       pctEditadas: 12.5,
     });
   });
 
-  test('sin revisiones el % no existe (null, no 0 ni NaN)', () => {
-    expect(resumir([dia('2026-03-01')])).toEqual({ total: 0, aprobadas: 0, editadas: 0, pctEditadas: null });
+  test('los % se calculan sin redondear (el formato redondea a 1 decimal)', () => {
+    const r = resumir([dia('2026-03-01', 2, 1)]);
+    expect(r.pctAprobadas).toBeCloseTo(66.6667, 4);
+    expect(r.pctEditadas).toBeCloseTo(33.3333, 4);
+  });
+
+  test('sin revisiones los % no existen (null, no 0 ni NaN)', () => {
+    expect(resumir([dia('2026-03-01')])).toEqual({ total: 0, aprobadas: 0, editadas: 0, pctAprobadas: null, pctEditadas: null });
   });
 });
 
@@ -111,6 +118,23 @@ describe('pendientes en completarDias y resumir', () => {
   });
 
   test('resumir deja las pendientes afuera', () => {
-    expect(resumir([dia('2026-03-01', 3, 1, 9)])).toEqual({ total: 4, aprobadas: 3, editadas: 1, pctEditadas: 25 });
+    expect(resumir([dia('2026-03-01', 3, 1, 9)])).toEqual({ total: 4, aprobadas: 3, editadas: 1, pctAprobadas: 75, pctEditadas: 25 });
+  });
+});
+
+describe('formatPct', () => {
+  test('es-AR, máximo 1 decimal y " %"', () => {
+    expect(formatPct(12.5)).toBe('12,5 %');
+    expect(formatPct(100)).toBe('100 %');
+    expect(formatPct(0)).toBe('0 %');
+  });
+
+  test('redondea a 1 decimal', () => {
+    expect(formatPct(200 / 3)).toBe('66,7 %');
+    expect(formatPct(100 / 3)).toBe('33,3 %');
+  });
+
+  test('sin revisiones (null) es "—"', () => {
+    expect(formatPct(null)).toBe('—');
   });
 });
