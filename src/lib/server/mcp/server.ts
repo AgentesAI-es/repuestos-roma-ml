@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'astro/zod';
+import { cargarMarcaAgente } from '../revision-db';
 import { BusquedaInvalida, buscarRevisadas, listarRevisadas, obtenerRevisada } from './respuestas';
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato YYYY-MM-DD');
@@ -97,6 +98,71 @@ export function crearServidorMcp() {
         return { isError: true, content: [{ type: 'text' as const, text: 'No hay respuesta revisada para esa pregunta' }] };
       }
       return texto(item);
+    },
+  );
+
+  // TEMPORAL: se saca en un PR aparte cuando termine el backfill histórico (S7).
+  server.registerTool(
+    'cargar_marca_agente',
+    {
+      description:
+        'TEMPORAL (solo para el backfill histórico de una vez; se va a sacar). Carga la marca que había pedido el agente (revision_pedida: true = a revisar, false = lista) en respuestas que todavía no la tienen. ' +
+        'SOLO llena marcas vacías: nunca pisa una marca existente ni toca otras columnas. ' +
+        'Es una PRUEBA (no escribe nada) salvo que pases confirmar=true. ' +
+        'Devuelve modo, recibidas, coinciden (tienen fila), sin_marca (tienen la marca vacía), actualizadas (0 en prueba), ya_tenian_marca y no_encontradas. ' +
+        'Máximo 500 marcas por llamada y sin question_id repetidos.',
+      inputSchema: {
+        marcas: z
+          .array(
+            z.object({
+              question_id: z.string().regex(/^\d{1,20}$/, 'Solo dígitos (1 a 20)').describe('Id de la pregunta de ML'),
+              revision_pedida: z.boolean().describe('true = el agente pidió revisión; false = la dio por lista'),
+            }),
+          )
+          .min(1)
+          .max(500)
+          .describe('1 a 500 marcas, sin question_id repetidos'),
+        confirmar: z.boolean().default(false).describe('false (default) = prueba, no escribe; true = aplica'),
+      },
+      outputSchema: {
+        modo: z.enum(['prueba', 'aplicado']),
+        recibidas: z.number(),
+        coinciden: z.number(),
+        sin_marca: z.number(),
+        actualizadas: z.number(),
+        ya_tenian_marca: z.number(),
+        no_encontradas: z.number(),
+      },
+    },
+    async ({ marcas, confirmar }) => {
+      const vistos = new Set<string>();
+      const repetidos = new Set<string>();
+      for (const m of marcas) (vistos.has(m.question_id) ? repetidos : vistos).add(m.question_id);
+      if (repetidos.size > 0) {
+        const lista = [...repetidos].slice(0, 5).join(', ');
+        return {
+          isError: true,
+          content: [{ type: 'text' as const, text: `question_id repetidos en marcas (ej.: ${lista}); cada pregunta puede ir una sola vez por llamada` }],
+        };
+      }
+      const r = await cargarMarcaAgente(
+        marcas.map((m) => ({ questionId: m.question_id, revisionPedida: m.revision_pedida })),
+        confirmar,
+      );
+      const salida = {
+        modo: confirmar ? ('aplicado' as const) : ('prueba' as const),
+        recibidas: marcas.length,
+        coinciden: r.coinciden,
+        sin_marca: r.sinMarca,
+        // En prueba nunca se escribe: 0 pase lo que pase.
+        actualizadas: confirmar ? r.actualizadas : 0,
+        ya_tenian_marca: r.coinciden - r.sinMarca,
+        no_encontradas: r.noEncontradas,
+      };
+      console.log(
+        `[mcp] cargar_marca_agente ${salida.modo}: ${salida.recibidas} recibidas, ${salida.coinciden} coinciden, ${salida.sin_marca} sin marca, ${salida.actualizadas} actualizadas, ${salida.ya_tenian_marca} ya tenían marca, ${salida.no_encontradas} no encontradas`,
+      );
+      return { ...texto(salida), structuredContent: salida };
     },
   );
 

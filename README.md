@@ -357,6 +357,29 @@ Devuelve `{ total, offset, items }`; `total` cuenta todas las que coinciden, sin
 
 **`obtener_respuesta_revisada`** — input `question_id` (dígitos). Devuelve el mismo item, o un error de tool (`No hay respuesta revisada para esa pregunta`) si no existe o sigue pendiente.
 
+**`cargar_marca_agente`** — **TEMPORAL**: solo para el backfill histórico de la marca del agente (`revision_pedida`) de una vez; se saca en un PR aparte apenas termine. Es la única tool que escribe. Solo llena marcas **vacías** (`revision_pedida IS NULL`): nunca pisa una marca existente ni toca otra columna, en un único `UPDATE`. Es una **prueba** (no escribe nada) salvo que se pase `confirmar=true`.
+
+| Input | |
+|---|---|
+| `marcas` | Array de 1 a 500 `{ question_id, revision_pedida }`. `question_id`: 1 a 20 dígitos, sin repetir dentro de la llamada (repetidos = error de tool); `revision_pedida`: booleano (`true` = el agente pidió revisión, `false` = la dio por lista) |
+| `confirmar` | Booleano, default `false` = prueba. `true` aplica |
+
+Devuelve (y loguea solo los conteos, sin ids):
+
+```json
+{
+  "modo": "prueba",
+  "recibidas": 500,
+  "coinciden": 497,
+  "sin_marca": 480,
+  "actualizadas": 0,
+  "ya_tenian_marca": 17,
+  "no_encontradas": 3
+}
+```
+
+`modo` es `prueba` o `aplicado`; `coinciden` = preguntas con fila; `sin_marca` = de esas, las que tenían la marca vacía; `actualizadas` = filas escritas (siempre 0 en prueba; en `aplicado` coincide con `sin_marca` salvo cambios concurrentes); `ya_tenian_marca` = `coinciden - sin_marca`; `no_encontradas` = ids sin fila. Volver a correr lo mismo con `confirmar=true` actualiza 0.
+
 ## Estructura
 
 ```
