@@ -13,16 +13,18 @@ import {
   pendientesPorDia,
   resultadoRevisadas,
   resumir,
+  marcaDeLosDias,
   resumirMarca,
   semanasUtilizables,
   veredicto,
   type FilaResultado,
+  type MarcaDia,
   type RevisionesDia,
 } from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
-import { estadisticasDeRevision, filasDeResultado, marcaDelAgente } from '../lib/server/estadisticas';
+import { estadisticasDeRevision, filasDeResultado, marcaDelAgente, marcaPorDia } from '../lib/server/estadisticas';
 import type { Connection } from '../lib/types';
 
 /**
@@ -47,6 +49,7 @@ let tiempoPromedioMs: number | null = null;
 let tiempoMedianoMs: number | null = null;
 let pendientes: number | null = null;
 let marcaCruda = { lista: 0, aRevisar: 0 };
+let marcaFilas: MarcaDia[] = [];
 let filasResultado: FilaResultado[] = [];
 let error: string | null = null;
 const sinBase = !dbConfigurada();
@@ -61,9 +64,10 @@ try {
       desde: from ? new Date(dayToIso(from)!) : undefined,
       hasta: to ? new Date(dayToIso(to, true)!) : undefined,
     };
-    const [stats, marcaDb, filasDb, pends] = await Promise.all([
+    const [stats, marcaDb, marcaDiasDb, filasDb, pends] = await Promise.all([
       estadisticasDeRevision(ids, rangoDb),
       marcaDelAgente(ids, rangoDb),
+      marcaPorDia(ids, rangoDb),
       filasDeResultado(ids, rangoDb),
       Promise.all(ids.map((id) => pendingRows(id).catch(() => null))),
     ]);
@@ -75,6 +79,7 @@ try {
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
     pendientes = pend;
     marcaCruda = marcaDb;
+    marcaFilas = marcaDiasDb;
     filasResultado = filasDb;
   }
 } catch (err) {
@@ -87,6 +92,8 @@ try {
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
 const marca = resumirMarca(marcaCruda);
+const marcaDias = marcaDeLosDias(dias, marcaFilas);
+const totalSinMarca = marcaDias.reduce((n, d) => n + d.sinMarca, 0);
 const rangoSemanas = { desde: from, hasta: to, hoy: daysAgoDay(0) };
 const semanas = semanasUtilizables(filasResultado, rangoSemanas);
 const listo = veredicto(semanas, rangoSemanas);
@@ -183,6 +190,18 @@ const CARDS = [
     )}
   </section>
 
+  <section class="card chart" aria-label="Marca del agente por día">
+    <h2>Marca del agente por día</h2>
+    {resumen.total > 0 ? (
+      <div class="chart-box">
+        <canvas id="marca-dia" data-dias={JSON.stringify(marcaDias)} role="img" aria-label={`Marca del agente por día: ${marca.lista} listas para publicar, ${marca.aRevisar} a revisar y ${totalSinMarca} sin marca`}></canvas>
+      </div>
+    ) : (
+      <p class="muted empty">No hay respuestas revisadas en este rango.</p>
+    )}
+    <p class="muted note-in">Lo que marcó el agente al proponer cada respuesta revisada, por día de revisión (hora de Argentina). «Sin marca»: respuestas de antes de que se guardara la marca.</p>
+  </section>
+
   <section class="card chart" aria-label="¿Listo para publicación directa?">
     <h2>¿Listo para publicación directa?</h2>
     <p class="regla muted">Meta: {META} % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos {MIN_MUESTRA} en la semana.</p>
@@ -205,7 +224,12 @@ const CARDS = [
     ) : (
       <p class="muted empty">Todavía no hay respuestas clasificadas.</p>
     )}
-    <p class="muted note-in">Por semana (lunes a domingo, hora de Argentina), sobre las revisadas ya clasificadas: las sin clasificar no entran en ningún %. Utilizable = aprobada sin cambios, solo forma o retoque menor; el complemento no cuenta. Banda sombreada: {BANDA_MIN}–{META} %.</p>
+    <p class="muted note-in">Cada línea es el % de respuestas utilizables por semana. Utilizable = aprobada sin cambios, solo forma o retoque menor; el complemento no cuenta.</p>
+    <ul class="muted note-in leyenda">
+      <li><strong>Las que el agente marcó listas</strong> (verde): solo las respuestas que el agente dio por «Lista para publicar». Es la que decide la meta: con publicación directa, solo esas saldrían sin revisión.</li>
+      <li><strong>Todas las revisadas</strong> (amarilla): también las que el agente mandó a revisar. Es una referencia de la calidad general; no cuenta para la meta.</li>
+    </ul>
+    <p class="muted note-in">Lunes a domingo, hora de Argentina, sobre las revisadas ya clasificadas: las sin clasificar no entran en ningún %. Banda sombreada: {BANDA_MIN}–{META} %.</p>
   </section>
 
   <div class="tablas">
@@ -252,7 +276,7 @@ const CARDS = [
 
 <script>
   import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip } from 'chart.js';
-  import type { RevisionesDia, SemanaUtilizable } from '../lib/estadisticas';
+  import type { MarcaDia, RevisionesDia, SemanaUtilizable } from '../lib/estadisticas';
 
   Chart.register(BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -302,6 +326,44 @@ const CARDS = [
     });
   }
 
+  // Marca del agente por día: lista / a revisar / sin marca, apiladas.
+  const marcaCanvas = document.querySelector<HTMLCanvasElement>('#marca-dia');
+  if (marcaCanvas) {
+    const dias = JSON.parse(marcaCanvas.dataset.dias ?? '[]') as MarcaDia[];
+    const pctLista = (d: MarcaDia) => (d.lista + d.aRevisar ? ` · ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format((d.lista / (d.lista + d.aRevisar)) * 100)} % listas` : '');
+    new Chart(marcaCanvas, {
+      type: 'bar',
+      data: {
+        labels: dias.map((d) => fecha(d.dia)),
+        datasets: [
+          { label: 'Lista para publicar', data: dias.map((d) => d.lista), backgroundColor: color('--si'), borderRadius: 3 },
+          { label: 'A revisar', data: dias.map((d) => d.aRevisar), backgroundColor: color('--revision'), borderRadius: 3 },
+          { label: 'Sin marca', data: dias.map((d) => d.sinMarca), backgroundColor: color('--sin'), borderRadius: 3 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+        },
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              title: (items) => {
+                const d = dias[items[0].dataIndex];
+                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.lista + d.aRevisar + d.sinMarca} revisadas${pctLista(d)}`;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
   // ¿Listo para publicación directa?: % utilizable por semana, con la banda 85–90 % y la meta.
   const listoCanvas = document.querySelector<HTMLCanvasElement>('#listo-directo');
   if (listoCanvas) {
@@ -338,8 +400,8 @@ const CARDS = [
       data: {
         labels: semanas.map((s) => `Sem. ${fecha(s.semana)}`),
         datasets: [
-          { label: 'Utilizables (todas)', data: semanas.map((s) => s.pctUtilizable), borderColor: color('--revision'), backgroundColor: color('--revision'), tension: 0.2, spanGaps: false },
-          { label: 'Utilizables entre las marcadas listas', data: semanas.map((s) => s.pctUtilizableListas), borderColor: color('--si'), backgroundColor: color('--si'), tension: 0.2, spanGaps: false },
+          { label: 'Las que el agente marcó listas (meta)', data: semanas.map((s) => s.pctUtilizableListas), borderColor: color('--si'), backgroundColor: color('--si'), tension: 0.2, spanGaps: false },
+          { label: 'Todas las revisadas (referencia)', data: semanas.map((s) => s.pctUtilizable), borderColor: color('--revision'), backgroundColor: color('--revision'), tension: 0.2, spanGaps: false },
         ],
       },
       options: {
@@ -357,9 +419,9 @@ const CARDS = [
               title: (items) => `Semana del ${fecha(semanas[items[0].dataIndex].semana)}/${semanas[items[0].dataIndex].semana.slice(0, 4)}`,
               label: (item) => {
                 const s = semanas[item.dataIndex];
-                const n = item.datasetIndex === 0 ? s.clasificadas : s.clasificadasListas;
+                const n = item.datasetIndex === 0 ? s.clasificadasListas : s.clasificadas;
                 const v = item.parsed.y;
-                return `${item.dataset.label}: ${v == null ? 'sin datos' : pct(v)} (n = ${n})`;
+                return `${item.dataset.label}: ${v == null ? 'sin datos' : pct(v)} utilizables (n = ${n})`;
               },
             },
           },
@@ -400,6 +462,8 @@ const CARDS = [
   .badge.todavia { background: var(--revision); }
   .badge.sin-datos { background: var(--sin); }
   .note-in { font-size: 12px; margin: 10px 0 0; }
+  .leyenda { padding-left: 18px; }
+  .leyenda li + li { margin-top: 4px; }
   .tablas { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
   .tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
   .tabla th, .tabla td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }

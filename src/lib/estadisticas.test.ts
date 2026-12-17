@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Clasificacion, Motivo } from './clasificacion';
-import { BANDA_MIN, completarDias, formatDuracion, formatPct, lunesDe, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, semanaAR, semanasUtilizables, veredicto, type FilaResultado } from './estadisticas';
+import { BANDA_MIN, completarDias, formatDuracion, formatPct, lunesDe, marcaDeLosDias, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, semanaAR, semanasUtilizables, veredicto, type FilaResultado } from './estadisticas';
 
 const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
 const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
@@ -159,6 +159,26 @@ describe('resumirMarca', () => {
 
   test('ninguna con marca: los % no existen (null, no 0 ni NaN)', () => {
     expect(resumirMarca({ lista: 0, aRevisar: 0 })).toEqual({ lista: 0, aRevisar: 0, conMarca: 0, pctLista: null, pctARevisar: null });
+  });
+});
+
+describe('marcaDeLosDias', () => {
+  test('un elemento por día del gráfico, en el mismo orden, con 0 en los días sin revisadas; ignora días fuera', () => {
+    const dias = [{ dia: '2026-03-01' }, { dia: '2026-03-02' }, { dia: '2026-03-03' }];
+    const filas = [
+      { dia: '2026-02-28', lista: 9, aRevisar: 9, sinMarca: 9 },
+      { dia: '2026-03-03', lista: 1, aRevisar: 0, sinMarca: 2 },
+      { dia: '2026-03-01', lista: 2, aRevisar: 3, sinMarca: 0 },
+    ];
+    expect(marcaDeLosDias(dias, filas)).toEqual([
+      { dia: '2026-03-01', lista: 2, aRevisar: 3, sinMarca: 0 },
+      { dia: '2026-03-02', lista: 0, aRevisar: 0, sinMarca: 0 },
+      { dia: '2026-03-03', lista: 1, aRevisar: 0, sinMarca: 2 },
+    ]);
+  });
+
+  test('sin días: vacío', () => {
+    expect(marcaDeLosDias([], [{ dia: '2026-03-01', lista: 1, aRevisar: 0, sinMarca: 0 }])).toEqual([]);
   });
 });
 

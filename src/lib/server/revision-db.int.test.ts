@@ -13,7 +13,7 @@ vi.mock('astro:env/server', () => import('../../../test/env'));
 const { db } = await import('./db');
 const repo = await import('./revision-db');
 const { registrarEnvio } = await import('./revision');
-const { estadisticasDeRevision, filasDeResultado, marcaDelAgente } = await import('./estadisticas');
+const { estadisticasDeRevision, filasDeResultado, marcaDelAgente, marcaPorDia } = await import('./estadisticas');
 const { normalizar } = await import('./mcp/busqueda');
 const { barrerSinClasificar, clasificarFila } = await import('./clasificador');
 
@@ -325,6 +325,31 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       expect(await marcaDelAgente([MARCA], {})).toEqual({ lista: 2, aRevisar: 1 });
       expect(await marcaDelAgente([MARCA], { desde: new Date('2026-03-02T00:00:00Z') })).toEqual({ lista: 1, aRevisar: 1 });
       expect(await marcaDelAgente([], {})).toEqual({ lista: 0, aRevisar: 0 });
+    });
+
+    test('marcaPorDia: lista / a revisar / sin marca por día AR de revisión, mismo rango y cuentas, sin pendientes', async () => {
+      const DIA = 1960;
+      const marcada = async (q: string, pedida: boolean | null, revisadaEn: string, cuenta = DIA) => {
+        const { id } = await registrarEnvio(envio(q, { meliConnectionId: cuenta }));
+        const sql = await db();
+        await sql`UPDATE respuesta_agente SET revision_pedida = ${pedida} WHERE id = ${id}`;
+        await repo.tomarPendiente(id, { status: 'editado', texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date(revisadaEn) });
+      };
+      await marcada('9401', false, '2026-04-01T12:00:00-03:00');
+      await marcada('9402', true, '2026-04-01T23:30:00-03:00'); // ya 02 en UTC: cuenta el 01 (AR)
+      await marcada('9403', null, '2026-04-02T10:00:00-03:00');
+      await marcada('9404', true, '2026-04-02T11:00:00-03:00');
+      await marcada('9405', false, '2026-04-02T11:00:00-03:00', DIA + 1); // otra cuenta
+      await registrarEnvio(envio('9406', { meliConnectionId: DIA, revisionPedida: false })); // pendiente: no cuenta
+
+      expect(await marcaPorDia([DIA], {})).toEqual([
+        { dia: '2026-04-01', lista: 1, aRevisar: 1, sinMarca: 0 },
+        { dia: '2026-04-02', lista: 0, aRevisar: 1, sinMarca: 1 },
+      ]);
+      expect(await marcaPorDia([DIA, DIA + 1], { desde: new Date('2026-04-02T03:00:00Z') })).toEqual([
+        { dia: '2026-04-02', lista: 1, aRevisar: 1, sinMarca: 1 },
+      ]);
+      expect(await marcaPorDia([], {})).toEqual([]);
     });
 
     test('filasDeResultado: semana (lunes AR), clasificación, motivo y marca; mismo rango y cuentas', async () => {
