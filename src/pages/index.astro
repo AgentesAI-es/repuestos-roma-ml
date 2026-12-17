@@ -1,6 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import QuestionCard from '../components/QuestionCard.astro';
+import FiltroFecha from '../components/FiltroFecha.astro';
 import { ApiError, getConnections } from '../lib/ml-api';
 import { getQuestionCacheada, listQuestionsCacheada } from '../lib/server/ml-cache';
 import { resolveConnectionId } from '../lib/accounts';
@@ -228,14 +229,8 @@ const returnTo = hrefWith({});
     <form method="get" class="controls">
       {connectionId && <input type="hidden" name="connection" value={connectionId} />}
       <input type="hidden" name="tab" value={tab} />
-      <label>
-        <span>Desde</span>
-        <input type="date" name="from" value={from} class="input input-sm input-bordered" />
-      </label>
-      <label>
-        <span>Hasta</span>
-        <input type="date" name="to" value={to} class="input input-sm input-bordered" />
-      </label>
+      <FiltroFecha label="Desde" name="from" value={from} />
+      <FiltroFecha label="Hasta" name="to" value={to} />
       <label>
         <span>Orden</span>
         <select name="sort" class="select select-sm select-bordered">
@@ -381,7 +376,7 @@ const returnTo = hrefWith({});
 
   // Cualquier cambio en fechas u orden filtra solo, y vuelve a la página 1
   // (el form no envía "page").
-  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('form.controls select, form.controls input[type="date"]').forEach((el) =>
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('form.controls select').forEach((el) =>
     el.addEventListener('change', () => el.form?.requestSubmit()),
   );
 </script>
@@ -448,7 +443,6 @@ const returnTo = hrefWith({});
 
   .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .controls label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
-  .controls input[type='date'] { width: 9.5rem; }
   .refresh { gap: 6px; }
 
   .note { font-size: 13px; margin: 0 0 10px; }
@@ -540,7 +534,6 @@ const returnTo = hrefWith({});
     .modal-loading { padding: 0; }
     .sk-chat { border: 0; border-radius: 0; }
     .controls label { flex: 1 1 calc(50% - 8px); flex-direction: column; align-items: stretch; gap: 4px; }
-    .controls input[type='date'] { width: 100%; }
     .refresh { flex: none; width: 32px; padding: 0; align-self: flex-end; }
     .refresh-label { display: none; }
     .list { padding: 4px; }

@@ -327,7 +327,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       expect(await marcaDelAgente([], {})).toEqual({ lista: 0, aRevisar: 0 });
     });
 
-    test('filasDeResultado: semana (lunes AR), clasificación, motivo y marca; mismo rango y cuentas', async () => {
+    test('filasDeResultado: día (AR), clasificación, motivo y marca; mismo rango y cuentas', async () => {
       const RES = 97;
       const hecha = async (q: string, revisadaEn: string, clasificacion: string | null, pedida: boolean | null, motivo: string | null = null) => {
         const { id } = await registrarEnvio(envio(q, { meliConnectionId: RES }));
@@ -335,7 +335,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
         await sql`UPDATE respuesta_agente SET revision_pedida = ${pedida}, clasificacion = ${clasificacion}, motivo = ${motivo} WHERE id = ${id}`;
         await repo.tomarPendiente(id, { status: 'editado', texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date(revisadaEn) });
       };
-      // Domingo 2026-03-08 23:30 AR (ya lunes en UTC) -> semana del 02; lunes 09 00:30 AR -> semana del 09.
+      // 2026-03-08 23:30 AR (ya 09 en UTC) es del día 08; 2026-03-09 00:30 AR, del 09.
       await hecha('9301', '2026-03-08T23:30:00-03:00', 'aprobada', false);
       await hecha('9302', '2026-03-09T00:30:00-03:00', 'contenido', false, 'detalle_util');
       await hecha('9303', '2026-03-09T00:30:00-03:00', 'contenido', false, 'detalle_util');
@@ -345,20 +345,20 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       await repo.tomarPendiente(otra, { status: 'editado', texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date('2026-03-10T12:00:00-03:00') });
       await registrarEnvio(envio('9307', { meliConnectionId: RES })); // pendiente: no cuenta
 
-      const orden = (r: { semana: string; clasificacion: string | null; motivo: string | null; revisionPedida: boolean | null; n: number }[]) =>
-        [...r].sort((a, b) => `${a.semana}${a.clasificacion}${a.revisionPedida}`.localeCompare(`${b.semana}${b.clasificacion}${b.revisionPedida}`));
+      const orden = (r: { dia: string; clasificacion: string | null; motivo: string | null; revisionPedida: boolean | null; n: number }[]) =>
+        [...r].sort((a, b) => `${a.dia}${a.clasificacion}${a.revisionPedida}`.localeCompare(`${b.dia}${b.clasificacion}${b.revisionPedida}`));
       expect(orden(await filasDeResultado([RES], {}))).toEqual(
         orden([
-          { semana: '2026-03-02', clasificacion: 'aprobada', motivo: null, revisionPedida: false, n: 1 },
-          { semana: '2026-03-09', clasificacion: 'contenido', motivo: 'detalle_util', revisionPedida: false, n: 2 },
-          { semana: '2026-03-09', clasificacion: null, motivo: null, revisionPedida: null, n: 1 },
-          { semana: '2026-03-09', clasificacion: 'forma', motivo: null, revisionPedida: true, n: 1 },
+          { dia: '2026-03-08', clasificacion: 'aprobada', motivo: null, revisionPedida: false, n: 1 },
+          { dia: '2026-03-09', clasificacion: 'contenido', motivo: 'detalle_util', revisionPedida: false, n: 2 },
+          { dia: '2026-03-10', clasificacion: null, motivo: null, revisionPedida: null, n: 1 },
+          { dia: '2026-03-10', clasificacion: 'forma', motivo: null, revisionPedida: true, n: 1 },
         ]),
       );
-      // Mismo rango que las otras consultas: Desde el lunes 09 AR deja afuera el domingo.
+      // Mismo rango que las otras consultas: Desde el 09 AR deja afuera el 08.
       const desde = await filasDeResultado([RES], { desde: new Date('2026-03-09T00:00:00-03:00') });
       expect(desde.reduce((n, x) => n + x.n, 0)).toBe(4);
-      expect(desde.every((x) => x.semana === '2026-03-09')).toBe(true);
+      expect(desde.every((x) => x.dia >= '2026-03-09')).toBe(true);
       // Varias cuentas suman (la otra cuenta tiene 1 sin clasificar).
       expect((await filasDeResultado([RES, RES + 1], {})).reduce((n, x) => n + x.n, 0)).toBe(6);
       expect(await filasDeResultado([], {})).toEqual([]);

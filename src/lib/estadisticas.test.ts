@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Clasificacion, Motivo } from './clasificacion';
-import { BANDA_MIN, completarDias, formatDuracion, formatPct, lunesDe, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, semanaAR, semanasUtilizables, veredicto, type FilaResultado } from './estadisticas';
+import { BANDA_MIN, cambiosEnListas, completarDias, diasUtilizables, formatDuracion, formatPct, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, veredicto, type FilaResultado } from './estadisticas';
 
 const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
 const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
@@ -162,95 +162,93 @@ describe('resumirMarca', () => {
   });
 });
 
-describe('semanaAR / lunesDe', () => {
-  test('domingo 23:30 AR es de la semana que termina; lunes 00:30 AR, de la que empieza', () => {
-    // Dom 2026-03-08 23:30 AR = 2026-03-09 02:30 UTC (ya lunes en UTC, pero no en AR).
-    expect(semanaAR(new Date('2026-03-08T23:30:00-03:00'))).toBe('2026-03-02');
-    expect(semanaAR(new Date('2026-03-09T00:30:00-03:00'))).toBe('2026-03-09');
-  });
-  test('lunesDe: lunes y domingo', () => {
-    expect(lunesDe('2026-03-02')).toBe('2026-03-02');
-    expect(lunesDe('2026-03-08')).toBe('2026-03-02');
-  });
+const f = (dia: string, clasificacion: Clasificacion | null, n: number, revisionPedida: boolean | null = null, motivo: Motivo | null = null): FilaResultado => ({
+  dia, clasificacion, motivo, revisionPedida, n,
 });
 
-const f = (semana: string, clasificacion: Clasificacion | null, n: number, revisionPedida: boolean | null = null, motivo: Motivo | null = null): FilaResultado => ({
-  semana, clasificacion, motivo, revisionPedida, n,
-});
-
-describe('semanasUtilizables', () => {
-  const rango = { desde: '2026-03-02', hasta: '2026-03-22', hoy: '2026-03-30' };
+describe('diasUtilizables', () => {
+  const dias = ['2026-03-02', '2026-03-03', '2026-03-04'];
 
   test('% sobre las clasificadas; utilizable = aprobada, forma, retoque (sin complemento); sin clasificar no entra', () => {
-    const [s] = semanasUtilizables(
+    const [d] = diasUtilizables(
       [f('2026-03-02', 'aprobada', 6, false), f('2026-03-02', 'retoque_menor', 2, true), f('2026-03-02', 'complemento', 1, false), f('2026-03-02', 'contenido', 1, null), f('2026-03-02', null, 50, false)],
-      rango,
+      dias,
     );
-    expect(s).toMatchObject({ clasificadas: 10, utilizables: 8, clasificadasListas: 7, utilizablesListas: 6 });
-    expect(s!.pctUtilizable).toBe(80);
-    expect(s!.pctUtilizableListas).toBeCloseTo((6 / 7) * 100);
+    expect(d).toMatchObject({ dia: '2026-03-02', clasificadas: 10, utilizables: 8, clasificadasListas: 7, utilizablesListas: 6 });
+    expect(d!.pctUtilizable).toBe(80);
+    expect(d!.pctUtilizableListas).toBeCloseTo((6 / 7) * 100);
   });
 
-  test('denominador 0: % null (sin marcadas lista, y semana sin datos)', () => {
-    const r = semanasUtilizables([f('2026-03-02', 'aprobada', 4, true)], rango);
-    expect(r[0]).toMatchObject({ pctUtilizable: 100, pctUtilizableListas: null });
-    expect(r[1]).toMatchObject({ semana: '2026-03-09', clasificadas: 0, pctUtilizable: null, pctUtilizableListas: null });
+  test('un punto por cada día dado, en ese orden; los días sin clasificadas son huecos (% null)', () => {
+    const r = diasUtilizables([f('2026-03-04', 'forma', 1, false), f('2026-03-02', 'aprobada', 1, false)], dias);
+    expect(r.map((d) => [d.dia, d.pctUtilizable])).toEqual([['2026-03-02', 100], ['2026-03-03', null], ['2026-03-04', 100]]);
+    expect(r[1]).toMatchObject({ clasificadas: 0, pctUtilizableListas: null });
   });
 
-  test('rellena las semanas faltantes entre Desde y Hasta, en orden', () => {
-    const r = semanasUtilizables([f('2026-03-02', 'aprobada', 1, false), f('2026-03-16', 'forma', 1, false)], rango);
-    expect(r.map((s) => [s.semana, s.pctUtilizable])).toEqual([['2026-03-02', 100], ['2026-03-09', null], ['2026-03-16', 100]]);
+  test('denominador 0 en las marcadas lista: ese % es null aunque haya otras', () => {
+    const [d] = diasUtilizables([f('2026-03-02', 'aprobada', 4, true)], dias);
+    expect(d).toMatchObject({ pctUtilizable: 100, pctUtilizableListas: null });
   });
 
-  test('sin Desde arranca en la primera semana con datos; sin Hasta llega a la semana de hoy', () => {
-    const r = semanasUtilizables([f('2026-03-16', 'aprobada', 1)], { desde: '', hasta: '', hoy: '2026-03-25' });
-    expect(r.map((s) => s.semana)).toEqual(['2026-03-16', '2026-03-23']);
+  test('las filas de días que no están en la lista no entran', () => {
+    const r = diasUtilizables([f('2026-03-01', 'aprobada', 9, false)], dias);
+    expect(r.every((d) => d.clasificadas === 0)).toBe(true);
   });
 
-  test('sin Desde y sin clasificadas: ninguna semana', () => {
-    expect(semanasUtilizables([f('2026-03-02', null, 3)], { desde: '', hasta: '', hoy: '2026-03-25' })).toEqual([]);
-  });
-
-  test('Desde a mitad de semana incluye esa semana', () => {
-    const r = semanasUtilizables([], { desde: '2026-03-04', hasta: '2026-03-10', hoy: '2026-03-30' });
-    expect(r.map((s) => s.semana)).toEqual(['2026-03-02', '2026-03-09']);
+  test('sin días: lista vacía', () => {
+    expect(diasUtilizables([f('2026-03-02', 'aprobada', 1)], [])).toEqual([]);
   });
 });
 
 describe('veredicto', () => {
-  const sem = (semana: string, n: number, utiles: number) => ({
-    semana, clasificadas: n, utilizables: utiles, clasificadasListas: n, utilizablesListas: utiles,
+  const dia = (d: string, n: number, utiles: number) => ({
+    dia: d, clasificadas: n, utilizables: utiles, clasificadasListas: n, utilizablesListas: utiles,
     pctUtilizable: n ? (utiles / n) * 100 : null, pctUtilizableListas: n ? (utiles / n) * 100 : null,
   });
-  const rango = { desde: '', hasta: '', hoy: '2026-03-12' };
 
   test('constantes: meta 90, banda desde 85, muestra mínima 30', () => {
     expect([META, BANDA_MIN, MIN_MUESTRA]).toEqual([90, 85, 30]);
   });
-  test('≥ 90 % con n ≥ 30: Listo (justo 90 y justo 30)', () => {
-    expect(veredicto([sem('2026-03-02', 30, 27)], rango)).toMatchObject({ estado: 'listo', semana: '2026-03-02', pct: 90, n: 30, brecha: null });
+  test('suma todo el rango: ≥ 90 % con n ≥ 30 entre varios días: Listo (justo 90 y justo 30)', () => {
+    const v = veredicto([dia('2026-03-02', 10, 10), dia('2026-03-03', 0, 0), dia('2026-03-04', 20, 17)]);
+    expect(v).toMatchObject({ estado: 'listo', desde: '2026-03-02', hasta: '2026-03-04', pct: 90, n: 30, brecha: null });
   });
   test('89,9 % con n suficiente: Todavía no, con la brecha', () => {
-    const v = veredicto([sem('2026-03-02', 1000, 899)], rango);
+    const v = veredicto([dia('2026-03-02', 1000, 899)]);
     expect(v.estado).toBe('todavia_no');
     expect(v.brecha).toBeCloseTo(0.1);
   });
-  test('n < 30 aunque sea 100 %: Sin datos suficientes', () => {
-    expect(veredicto([sem('2026-03-02', 29, 29)], rango)).toMatchObject({ estado: 'sin_datos', semana: '2026-03-02', n: 29 });
+  test('n < 30 en el rango aunque sea 100 %: Sin datos suficientes; con el rango nombrado', () => {
+    expect(veredicto([dia('2026-03-02', 15, 15), dia('2026-03-03', 14, 14)])).toMatchObject({ estado: 'sin_datos', desde: '2026-03-02', hasta: '2026-03-03', n: 29, pct: 100, brecha: null });
   });
-  test('la semana en curso no cuenta: se evalúa la última completa', () => {
-    // hoy = jueves 2026-03-12: la semana del 9 sigue en curso.
-    const v = veredicto([sem('2026-03-02', 40, 40), sem('2026-03-09', 40, 10)], rango);
-    expect(v).toMatchObject({ estado: 'listo', semana: '2026-03-02' });
+  test('días sueltos con poca muestra suman: 3 días de 10 alcanzan', () => {
+    expect(veredicto([dia('2026-03-02', 10, 10), dia('2026-03-03', 10, 10), dia('2026-03-04', 10, 10)]).estado).toBe('listo');
   });
-  test('una semana que Desde o Hasta cortan no es completa', () => {
-    const semanas = [sem('2026-03-02', 40, 40)];
-    expect(veredicto(semanas, { desde: '2026-03-04', hasta: '', hoy: '2026-03-30' }).estado).toBe('sin_datos');
-    expect(veredicto(semanas, { desde: '', hasta: '2026-03-06', hoy: '2026-03-30' }).estado).toBe('sin_datos');
-    expect(veredicto(semanas, { desde: '2026-03-02', hasta: '2026-03-08', hoy: '2026-03-30' }).estado).toBe('listo');
+  test('sin días: Sin datos suficientes, sin rango', () => {
+    expect(veredicto([])).toEqual({ estado: 'sin_datos', desde: null, hasta: null, pct: null, n: 0, brecha: null });
   });
-  test('sin semanas: Sin datos suficientes', () => {
-    expect(veredicto([], rango)).toEqual({ estado: 'sin_datos', semana: null, pct: null, n: 0, brecha: null });
+});
+
+describe('cambiosEnListas', () => {
+  const fila = (clasificacion: FilaResultado['clasificacion'], revisionPedida: boolean | null, n: number): FilaResultado => ({ dia: '2026-03-02', clasificacion, motivo: null, revisionPedida, n });
+
+  test('de las marcadas listas y clasificadas, cuántas tuvieron cambio de contenido (complemento o contenido)', () => {
+    const r = cambiosEnListas([
+      fila('aprobada', false, 5),
+      fila('forma', false, 1),
+      fila('retoque_menor', false, 2),
+      fila('complemento', false, 3),
+      fila('contenido', false, 9),
+      { ...fila('contenido', false, 1), dia: '2026-03-09' }, // otro día: también cuenta
+      fila(null, false, 7), // sin clasificar: no entra
+      fila('contenido', true, 50), // a revisar: no entra
+      fila('contenido', null, 50), // sin marca: no entra
+    ]);
+    expect(r).toEqual({ clasificadas: 21, conCambio: 13, pct: (13 / 21) * 100 });
+  });
+
+  test('sin listas clasificadas: el % no existe (null)', () => {
+    expect(cambiosEnListas([fila(null, false, 3), fila('contenido', true, 2)])).toEqual({ clasificadas: 0, conCambio: 0, pct: null });
   });
 });
 
