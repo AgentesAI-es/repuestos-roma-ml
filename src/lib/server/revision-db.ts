@@ -21,6 +21,8 @@ export interface FilaRevision {
   meliConnectionId: number | null;
   revisadoPor: string | null;
   revisadoEn: Date | null;
+  /** Lo que pidió el agente (antes de FORZAR_REVISION); null en las filas de antes de la migración 0002. Opcional para no romper los fixtures de otros tests. */
+  revisionPedida?: boolean | null;
 }
 
 const COLUMNAS = `
@@ -29,7 +31,8 @@ const COLUMNAS = `
   respuesta_propuesta AS "respuestaPropuesta", respuesta_enviada AS "respuestaEnviada",
   status::text AS status, cw_account_id AS "cwAccountId", cw_conversation_id AS "cwConversationId",
   cw_message_id AS "cwMessageId", meli_connection_id AS "meliConnectionId",
-  revisado_por AS "revisadoPor", revisado_en AS "revisadoEn"`;
+  revisado_por AS "revisadoPor", revisado_en AS "revisadoEn",
+  revision_pedida AS "revisionPedida"`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -41,6 +44,8 @@ export interface NuevoEnvio {
   cwConversationId: number;
   cwMessageId: number;
   meliConnectionId: number | null;
+  /** Lo que pidió el agente, antes de que `FORZAR_REVISION` lo pise. */
+  revisionPedida: boolean;
 }
 
 /**
@@ -53,10 +58,10 @@ export async function insertarOActualizarPendiente(e: NuevoEnvio): Promise<{ id:
   const [fila] = await sql<{ id: string; creada: boolean }[]>`
     INSERT INTO respuesta_agente (
       question_id, publicacion_id, respuesta_propuesta,
-      cw_account_id, cw_conversation_id, cw_message_id, meli_connection_id
+      cw_account_id, cw_conversation_id, cw_message_id, meli_connection_id, revision_pedida
     ) VALUES (
       ${e.questionId}, ${e.publicacionId}, ${e.respuestaPropuesta},
-      ${e.cwAccountId}, ${e.cwConversationId}, ${e.cwMessageId}, ${e.meliConnectionId}
+      ${e.cwAccountId}, ${e.cwConversationId}, ${e.cwMessageId}, ${e.meliConnectionId}, ${e.revisionPedida}
     )
     ON CONFLICT (question_id) DO UPDATE SET
       publicacion_id = EXCLUDED.publicacion_id,
@@ -65,6 +70,7 @@ export async function insertarOActualizarPendiente(e: NuevoEnvio): Promise<{ id:
       cw_conversation_id = EXCLUDED.cw_conversation_id,
       cw_message_id = EXCLUDED.cw_message_id,
       meli_connection_id = EXCLUDED.meli_connection_id,
+      revision_pedida = EXCLUDED.revision_pedida,
       actualizado_en = now()
     WHERE respuesta_agente.status = 'pendiente'
     RETURNING id::text AS id, (xmax = 0) AS creada`;

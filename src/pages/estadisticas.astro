@@ -2,11 +2,11 @@
 import Layout from '../layouts/Layout.astro';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import { pendingRows } from '../lib/agent-responses';
-import { completarDias, formatDuracion, formatPct, pendientesPorDia, resumir, type RevisionesDia } from '../lib/estadisticas';
+import { completarDias, formatDuracion, formatPct, pendientesPorDia, resumir, resumirMarca, type RevisionesDia } from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
-import { estadisticasDeRevision } from '../lib/server/estadisticas';
+import { estadisticasDeRevision, marcaDelAgente } from '../lib/server/estadisticas';
 import type { Connection } from '../lib/types';
 
 /**
@@ -30,6 +30,7 @@ let dias: RevisionesDia[] = [];
 let tiempoPromedioMs: number | null = null;
 let tiempoMedianoMs: number | null = null;
 let pendientes: number | null = null;
+let marcaCruda = { lista: 0, aRevisar: 0 };
 let error: string | null = null;
 const sinBase = !dbConfigurada();
 
@@ -39,8 +40,12 @@ try {
   connectionId = resolveConnectionId(connections, todas ? undefined : Number(params.get('connection')));
   if (connectionId && !sinBase) {
     const ids = todas ? connections.map((c) => c.id) : [connectionId];
-    const [stats, pends] = await Promise.all([
+    const [stats, marcaDb, pends] = await Promise.all([
       estadisticasDeRevision(ids, {
+        desde: from ? new Date(dayToIso(from)!) : undefined,
+        hasta: to ? new Date(dayToIso(to, true)!) : undefined,
+      }),
+      marcaDelAgente(ids, {
         desde: from ? new Date(dayToIso(from)!) : undefined,
         hasta: to ? new Date(dayToIso(to, true)!) : undefined,
       }),
@@ -53,6 +58,7 @@ try {
     dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) }, pendientesPorDia(propuestas, { desde: from, hasta: to }));
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
     pendientes = pend;
+    marcaCruda = marcaDb;
   }
 } catch (err) {
   console.error('[estadisticas]', err);
@@ -63,6 +69,7 @@ try {
 // (un 0 o "No hay respuestas" haría pasar una falla por un rango vacío).
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
+const marca = resumirMarca(marcaCruda);
 const totalPendientes = dias.reduce((n, d) => n + d.pendientes, 0);
 const bandejaHref = `/?${new URLSearchParams({ ...(connectionId && !todas ? { connection: String(connectionId) } : {}), from, to })}`;
 const quitarFechasHref = `?${new URLSearchParams({ ...(todas ? { connection: 'todas' } : connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
@@ -71,6 +78,12 @@ const CARDS = [
   { label: 'Revisadas', valor: formatTotal(resumen.total), title: 'Respuestas del agente aprobadas o editadas en el rango' },
   { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), detalle: `${formatPct(resumen.pctAprobadas)} de las revisadas`, title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
   { label: 'Editadas', valor: formatTotal(resumen.editadas), detalle: `${formatPct(resumen.pctEditadas)} de las revisadas`, title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
+  {
+    label: 'Marca del agente',
+    valor: formatPct(marca.pctLista),
+    detalle: marca.conMarca ? `A revisar ${formatPct(marca.pctARevisar)} · sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
+    title: '% de las revisadas que el agente marcó como "Lista para publicar" (el resto, "A revisar"); no cuenta las anteriores a la marca',
+  },
   { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
   {
     label: 'Tiempo de revisión',

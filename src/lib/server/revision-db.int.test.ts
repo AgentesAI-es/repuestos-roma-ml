@@ -13,7 +13,7 @@ vi.mock('astro:env/server', () => import('../../../test/env'));
 const { db } = await import('./db');
 const repo = await import('./revision-db');
 const { registrarEnvio } = await import('./revision');
-const { estadisticasDeRevision } = await import('./estadisticas');
+const { estadisticasDeRevision, marcaDelAgente } = await import('./estadisticas');
 const { normalizar } = await import('./mcp/busqueda');
 
 const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): NuevoEnvio => ({
@@ -24,6 +24,7 @@ const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): Nuev
   cwConversationId: 6459,
   cwMessageId: 100,
   meliConnectionId: 8,
+  revisionPedida: true,
   ...extra,
 });
 
@@ -41,7 +42,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
   test('las migraciones quedan anotadas y no se repiten', async () => {
     const sql = await db();
     const hechas = await sql`SELECT nombre FROM _migraciones`;
-    expect(hechas.map((m) => m.nombre)).toEqual(['0001_respuesta_agente']);
+    expect(hechas.map((m) => m.nombre)).toEqual(['0001_respuesta_agente', '0002_revision_pedida']);
   });
 
   test('registrar: crea, y un reenvío de la misma pregunta pendiente la actualiza', async () => {
@@ -61,6 +62,30 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     });
     expect(fila!.creadoEn).toBeInstanceOf(Date);
     expect(fila!.actualizadoEn).toBeInstanceOf(Date);
+  });
+
+  test('revision_pedida: la columna existe, nullable, y el insert guarda lo que pidió el agente', async () => {
+    const sql = await db();
+    const [col] = await sql`
+      SELECT data_type, is_nullable FROM information_schema.columns
+      WHERE table_name = 'respuesta_agente' AND column_name = 'revision_pedida'`;
+    expect(col).toEqual({ data_type: 'boolean', is_nullable: 'YES' });
+
+    const a = await registrarEnvio(envio('1101', { revisionPedida: false }));
+    const b = await registrarEnvio(envio('1102', { revisionPedida: true }));
+    expect((await repo.filaPorId(a.id))!.revisionPedida).toBe(false);
+    expect((await repo.filaPorId(b.id))!.revisionPedida).toBe(true);
+  });
+
+  test('revision_pedida: un reenvío pendiente la pisa; una ya resuelta no se toca', async () => {
+    const { id } = await registrarEnvio(envio('1201', { revisionPedida: true }));
+    await registrarEnvio(envio('1201', { revisionPedida: false }));
+    expect((await repo.filaPorId(id))!.revisionPedida).toBe(false);
+
+    await repo.tomarPendiente(id, { status: 'aprobado', texto: 'Sí, le va.', revisadoPor: 'Ana', revisadoEn: new Date() });
+    const r = await registrarEnvio(envio('1201', { revisionPedida: true }));
+    expect(r.resultado).toBe('ya_resuelta');
+    expect((await repo.filaPorId(id))!.revisionPedida).toBe(false);
   });
 
   test('dos envíos simultáneos de la misma pregunta dejan una sola fila', async () => {
@@ -275,6 +300,26 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       ]);
       expect(r.tiempoPromedioMs).toBeCloseTo(3.4 * 3_600_000, 0); // (1 + 3 + 2 + 10 + 1) / 5 h
       expect(r.tiempoMedianoMs).toBe(2 * 3_600_000); // no el promedio de las medianas por cuenta
+    });
+
+    test('marca del agente: cuenta lista / a revisar de las revisadas, sin las null, con el mismo rango', async () => {
+      const MARCA = 95;
+      const marcada = async (q: string, pedida: boolean | null, revisadaEn: string, status: 'aprobado' | 'editado' = 'aprobado') => {
+        const { id } = await registrarEnvio(envio(q, { meliConnectionId: MARCA, revisionPedida: true }));
+        const sql = await db();
+        // null = fila de antes del deploy: no hay forma de pedirlo por registrarEnvio.
+        await sql`UPDATE respuesta_agente SET revision_pedida = ${pedida} WHERE id = ${id}`;
+        await repo.tomarPendiente(id, { status, texto: 'ok', revisadoPor: 'Ana', revisadoEn: new Date(revisadaEn) });
+      };
+      await marcada('9101', false, '2026-03-01T15:00:00Z');
+      await marcada('9102', false, '2026-03-02T15:00:00Z', 'editado');
+      await marcada('9103', true, '2026-03-02T16:00:00Z');
+      await marcada('9104', null, '2026-03-02T17:00:00Z'); // sin dato: no cuenta
+      await registrarEnvio(envio('9105', { meliConnectionId: MARCA, revisionPedida: false })); // pendiente: no cuenta
+
+      expect(await marcaDelAgente([MARCA], {})).toEqual({ lista: 2, aRevisar: 1 });
+      expect(await marcaDelAgente([MARCA], { desde: new Date('2026-03-02T00:00:00Z') })).toEqual({ lista: 1, aRevisar: 1 });
+      expect(await marcaDelAgente([], {})).toEqual({ lista: 0, aRevisar: 0 });
     });
 
     test('lista de cuentas vacía: sin consultar, sin días y tiempos null', async () => {

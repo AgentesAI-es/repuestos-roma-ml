@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { completarDias, formatDuracion, formatPct, pendientesPorDia, resumir } from './estadisticas';
+import { completarDias, formatDuracion, formatPct, pendientesPorDia, resumir, resumirMarca } from './estadisticas';
 
 const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
 const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
@@ -136,5 +136,27 @@ describe('formatPct', () => {
 
   test('sin revisiones (null) es "—"', () => {
     expect(formatPct(null)).toBe('—');
+  });
+});
+
+describe('resumirMarca', () => {
+  test('cuenta las marcadas y calcula el % de lista y de a revisar sobre las que tienen marca', () => {
+    expect(resumirMarca({ lista: 226, aRevisar: 64 })).toEqual({
+      lista: 226,
+      aRevisar: 64,
+      conMarca: 290,
+      pctLista: (226 / 290) * 100,
+      pctARevisar: (64 / 290) * 100,
+    });
+  });
+
+  test('los dos % suman 100', () => {
+    const r = resumirMarca({ lista: 1, aRevisar: 3 });
+    expect(r.pctLista).toBe(25);
+    expect(r.pctARevisar).toBe(75);
+  });
+
+  test('ninguna con marca: los % no existen (null, no 0 ni NaN)', () => {
+    expect(resumirMarca({ lista: 0, aRevisar: 0 })).toEqual({ lista: 0, aRevisar: 0, conMarca: 0, pctLista: null, pctARevisar: null });
   });
 });

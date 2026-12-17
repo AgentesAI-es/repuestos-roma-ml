@@ -37,6 +37,7 @@ beforeEach(() => {
     meliConnectionId: 8,
     revisadoPor: null,
     revisadoEn: null,
+    revisionPedida: true,
   };
   setEnv({ CHATWOOT_BOT_TOKEN: 'token-del-bot' });
 });

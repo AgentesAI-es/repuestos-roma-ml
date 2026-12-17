@@ -43,3 +43,28 @@ export async function estadisticasDeRevision(
   // Con varias cuentas, promedio y mediana salen de todas las filas juntas, no de promediar por cuenta.
   return { dias, tiempoPromedioMs: tiempos.promedio, tiempoMedianoMs: tiempos.mediana };
 }
+
+/**
+ * Cuántas de las revisadas el agente marcó como lista para publicar
+ * (`revision_pedida = false`) y cuántas para revisar (`true`), sobre las mismas
+ * filas y el mismo rango que `estadisticasDeRevision`. Las de antes de la
+ * migración 0002 (null) no cuentan.
+ */
+export async function marcaDelAgente(
+  meliConnectionIds: number[],
+  { desde, hasta }: { desde?: Date; hasta?: Date },
+): Promise<{ lista: number; aRevisar: number }> {
+  if (meliConnectionIds.length === 0) return { lista: 0, aRevisar: 0 };
+  const sql = await db();
+  const [fila] = await sql<{ lista: number; aRevisar: number }[]>`
+    SELECT
+      count(*) FILTER (WHERE revision_pedida = false)::int AS lista,
+      count(*) FILTER (WHERE revision_pedida = true)::int AS "aRevisar"
+    FROM respuesta_agente
+    WHERE meli_connection_id IN ${sql(meliConnectionIds)}
+      AND status IN ('aprobado', 'editado')
+      AND revisado_en IS NOT NULL
+      ${desde ? sql`AND revisado_en >= ${desde}` : sql``}
+      ${hasta ? sql`AND revisado_en <= ${hasta}` : sql``}`;
+  return fila;
+}

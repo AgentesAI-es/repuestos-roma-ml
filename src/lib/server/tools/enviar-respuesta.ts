@@ -132,6 +132,8 @@ export const enviarRespuesta: Tool = {
           cwConversationId: cw_conversation_id,
           cwMessageId: id,
           meliConnectionId: enteroOpcional(context.meli_connection_id),
+          // Lo que pidió el agente, no `revision`: con FORZAR_REVISION ésa es siempre true.
+          revisionPedida: pedida,
         });
       } catch (err) {
         console.error(`enviar_respuesta: mensaje ${id} enviado pero no registrado`, err);

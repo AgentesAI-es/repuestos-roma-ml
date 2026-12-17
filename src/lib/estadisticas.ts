@@ -28,6 +28,30 @@ export interface ResumenRevisiones {
   pctEditadas: number | null;
 }
 
+export interface ResumenMarca {
+  /** Marcadas por el agente como lista para publicar (`revision_pedida = false`). */
+  lista: number;
+  /** Marcadas por el agente para revisar (`revision_pedida = true`). */
+  aRevisar: number;
+  /** Con marca conocida: las filas sin dato (null) no cuentan. */
+  conMarca: number;
+  /** % de las que tienen marca; null si ninguna. */
+  pctLista: number | null;
+  pctARevisar: number | null;
+}
+
+/** Los % de la marca del agente sobre las revisadas que tienen marca. */
+export function resumirMarca({ lista, aRevisar }: { lista: number; aRevisar: number }): ResumenMarca {
+  const conMarca = lista + aRevisar;
+  return {
+    lista,
+    aRevisar,
+    conMarca,
+    pctLista: conMarca ? (lista / conMarca) * 100 : null,
+    pctARevisar: conMarca ? (aRevisar / conMarca) * 100 : null,
+  };
+}
+
 const DIA_MS = 86_400_000;
 const aFecha = (dia: string) => Date.UTC(+dia.slice(0, 4), +dia.slice(5, 7) - 1, +dia.slice(8, 10));
 const aDia = (ms: number) => new Date(ms).toISOString().slice(0, 10);

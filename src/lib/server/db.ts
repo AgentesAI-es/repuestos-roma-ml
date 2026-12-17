@@ -50,6 +50,15 @@ const MIGRACIONES: { nombre: string; sql: string }[] = [
         ON respuesta_agente (publicacion_id, creado_en DESC);
     `,
   },
+  {
+    nombre: '0002_revision_pedida',
+    sql: `
+      -- Lo que pidió el agente en enviar_respuesta (antes de FORZAR_REVISION):
+      -- true = a revisar, false = lista para publicar. null = sin dato (filas
+      -- de antes de esta migración): no entra en los % de la marca del agente.
+      ALTER TABLE respuesta_agente ADD COLUMN revision_pedida boolean;
+    `,
+  },
 ];
 
 let cliente: Sql | null = null;
