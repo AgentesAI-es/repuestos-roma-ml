@@ -6,7 +6,6 @@ import { ApiError, getConnections } from '../lib/ml-api';
 import { getQuestionCacheada, listQuestionsCacheada } from '../lib/server/ml-cache';
 import { resolveConnectionId } from '../lib/accounts';
 import {
-  AGENT_STATUS_META,
   agentSource,
   agentStatusOf,
   countPending,
@@ -17,6 +16,8 @@ import {
   tabDeParametro,
   type Tab,
 } from '../lib/agent-responses';
+import { puntajeBusqueda } from '../lib/buscador';
+import { normalizar } from '../lib/server/mcp/busqueda';
 import { dayToIso, formatTotal, rangoDeParametros } from '../lib/format';
 import type { AgentResponse, Connection, QuestionListItem } from '../lib/types';
 
@@ -30,24 +31,28 @@ const params = Astro.url.searchParams;
  *   sin_responder  UNANSWERED de ML: las que nadie respondió y las que el agente
  *                  propuso y esperan revisión (con [Editar] [Aprobar] en la card);
  *                  sin las ya aprobadas o editadas. Absorbió a "Para revisar".
- *   aprobadas      las filas `aprobado` y `editado` de la tabla de revisión: lo que
- *                  respondió el agente con el visto bueno de una persona
- *   respondida     todas las de ML que estén respondidas en ML, aprobadas o editadas
- *   todas          todas las de ML
+ *   aprobadas      las filas `aprobado` de la tabla de revisión: lo que respondió
+ *                  el agente y una persona aprobó tal cual
+ *   editadas       las filas `editado`: lo que una persona corrigió antes de enviar.
+ *                  Estas dos tienen buscador.
+ *   todas          todas las de ML (la vieja "Respondidas" se sacó: sus links abren esta)
  *
- * "Sin responder" y "Respondidas" filtran sobre la página de ML: puede venir
- * alguna menos que 50, pero ninguna queda afuera de la paginación.
+ * "Sin responder" filtra sobre la página de ML: puede venir alguna menos que 50,
+ * pero ninguna queda afuera de la paginación.
  */
 const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: 'sin_responder', label: 'Sin responder', hint: 'Sin responder en Mercado Libre, incluidas las propuestas del agente para revisar' },
-  { id: 'aprobadas', label: 'Aprobadas', hint: 'Respuestas del agente aprobadas o editadas por una persona' },
-  { id: 'respondida', label: 'Respondidas', hint: AGENT_STATUS_META.respondida.hint },
+  { id: 'aprobadas', label: 'Aprobadas', hint: 'Respuestas del agente aprobadas tal cual por una persona' },
+  { id: 'editadas', label: 'Editadas', hint: 'Respuestas del agente que una persona corrigió antes de enviar' },
   { id: 'todas', label: 'Todas', hint: 'Todas las preguntas de la cuenta' },
 ];
 // Las que salen de la tabla de revisión y no de una página de ML.
 const TAB_STATUSES: Partial<Record<Tab, AgentResponse['status'][]>> = {
-  aprobadas: ['aprobado', 'editado'],
+  aprobadas: ['aprobado'],
+  editadas: ['editado'],
 };
+// El buscador va en las pestañas de la tabla (Aprobadas y Editadas): ML no busca por texto.
+const conBuscador = (t: Tab) => !!TAB_STATUSES[t] && agentSource() === 'db';
 // `agent` es el parámetro viejo: los links guardados siguen andando (`pendiente` abre "Sin responder").
 const tabElegida = tabDeParametro(params.get('tab') ?? params.get('agent'));
 
@@ -57,6 +62,11 @@ const { from, to } = rangoDeParametros(params);
 const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
 // "Actualizar": lo de ML se pide de nuevo aunque esté en el caché.
 const forzar = params.get('actualizar') === '1';
+// Texto del buscador. Solo símbolos ("???") no busca nada: se toma como vacío.
+const qCruda = (params.get('q') ?? '').trim();
+const qNormal = normalizar(qCruda) ? qCruda : '';
+// Tope de filas que trae `listByStatus`: si se llega, la búsqueda no vio las más viejas.
+const TOPE_FILAS = 200;
 
 let connections: Connection[] = [];
 let questions: QuestionListItem[] = [];
@@ -66,11 +76,15 @@ let totalParcial = false;
 let loaded = false;
 let hidden = 0;
 let failedDetails = 0;
+let busquedaParcial = false;
 let pendingCount: number | null = null;
 let error: string | null = null;
 let loginUrl: string | null = null;
 let connectionId: number | undefined;
 let tab: Tab = tabElegida ?? 'sin_responder';
+// Fuera de Aprobadas y Editadas el texto se ignora.
+const q = conBuscador(tab) ? qNormal : '';
+const buscando = q !== '';
 
 try {
   const conn = await getConnections();
@@ -84,7 +98,7 @@ try {
 
     const tableStatuses = TAB_STATUSES[tab];
     if (tableStatuses && agentSource() === 'db') {
-      ({ questions, total, failedDetails } = await loadFromTable(connectionId, tableStatuses, forzar));
+      ({ questions, total, failedDetails, busquedaParcial } = await loadFromTable(connectionId, tableStatuses, forzar));
     } else {
       const data = await listQuestionsCacheada(
         {
@@ -122,11 +136,19 @@ const shown = totalPages === 1 ? visible.length : total;
 /** Las filas de la tabla de la cuenta, con fechas y orden aplicados acá (no pasan por el filtro de ML). */
 async function loadFromTable(connection: number, statuses: AgentResponse['status'][], forzarDetalles: boolean) {
   const rows = await listByStatus(connection, statuses);
+  const porPregunta = new Map(rows.map((r) => [Number(r.questionId), r]));
   const details = await Promise.allSettled(rows.map((r) => getQuestionCacheada(r.questionId!, connection, { forzar: forzarDetalles })));
-  const all = ordenarParaRevisar(
+  const puntajes = new Map<number, number>();
+  const porFecha = ordenarParaRevisar(
     details
       .filter((d) => d.status === 'fulfilled')
-      .map((d) => ({ ...d.value.question, publication: d.value.publication }) as QuestionListItem),
+      .map((d) => ({ ...d.value.question, publication: d.value.publication }) as QuestionListItem)
+      // El texto buscado (aproximado); sin texto pasan todas.
+      .filter((p) => {
+        const puntaje = puntajeBusqueda(q, p, porPregunta.get(p.id));
+        puntajes.set(p.id, puntaje);
+        return puntaje > 0;
+      }),
     {
       sort,
       desde: dayToIso(from),
@@ -135,10 +157,13 @@ async function loadFromTable(connection: number, statuses: AgentResponse['status
       sinRespondidas: statuses.includes('pendiente'),
     },
   );
+  // Con texto buscado, las más relevantes primero; a igual puntaje, el orden elegido (sort es estable).
+  const all = q ? porFecha.sort((a, b) => (puntajes.get(b.id) ?? 0) - (puntajes.get(a.id) ?? 0)) : porFecha;
   return {
     questions: all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
     total: all.length,
     failedDetails: details.length - details.filter((d) => d.status === 'fulfilled').length,
+    busquedaParcial: buscando && rows.length >= TOPE_FILAS,
   };
 }
 
@@ -211,7 +236,7 @@ const returnTo = hrefWith({});
       {
         TABS.map((t) => (
           <a
-            href={hrefWith({ tab: t.id, page: null })}
+            href={hrefWith({ tab: t.id, page: null, q: conBuscador(t.id) && q ? q : null })}
             data-precargar
             class:list={['state-tab', t.id, { active: tab === t.id }]}
             title={t.hint}
@@ -229,6 +254,22 @@ const returnTo = hrefWith({});
     <form method="get" class="controls">
       {connectionId && <input type="hidden" name="connection" value={connectionId} />}
       <input type="hidden" name="tab" value={tab} />
+      {conBuscador(tab) && (
+      <label class="buscar">
+        <span>Buscar</span>
+        <input
+          type="search"
+          name="q"
+          value={q}
+          data-buscar
+          autocomplete="off"
+          placeholder="Pregunta, respuesta, publicación…"
+          class="input input-sm input-bordered"
+          title="Busca en la pregunta, la respuesta, la propuesta del agente y el título o ID de la publicación"
+        />
+      </label>
+      )}
+      {q && <a href={hrefWith({ q: null, page: null })} class="btn btn-sm btn-ghost clear">Quitar búsqueda</a>}
       <FiltroFecha label="Desde" name="from" value={from} />
       <FiltroFecha label="Hasta" name="to" value={to} />
       <label>
@@ -250,8 +291,9 @@ const returnTo = hrefWith({});
   </div>
 
   {
-    loaded && (hidden > 0 || failedDetails > 0 || agentSource() === 'none') && (
+    loaded && (hidden > 0 || failedDetails > 0 || busquedaParcial || agentSource() === 'none') && (
       <p class="muted note">
+        {busquedaParcial && `Se buscó en las ${TOPE_FILAS} respuestas más recientes de esta pestaña; las más viejas no entran. `}
         {hidden > 0 && `${hidden} de esta página de Mercado Libre están en otra pestaña. `}
         {failedDetails > 0 && `${failedDetails} preguntas de esta pestaña no se pudieron traer de Mercado Libre. `}
         {agentSource() === 'none' && 'La revisión del agente aparece al configurar la base (DATABASE_URL).'}
@@ -285,11 +327,12 @@ const returnTo = hrefWith({});
           agent={agentMap.get(q.id)}
           connectionId={connectionId}
           returnTo={returnTo}
-          horaDeRespuesta={tab === 'respondida'}
         />
       ))
     }
-    {loaded && visible.length === 0 && <div class="card empty muted">No hay preguntas en esta pestaña.</div>}
+    {loaded && visible.length === 0 && (
+      <div class="card empty muted">{buscando ? 'Ninguna pregunta de esta pestaña coincide con la búsqueda.' : 'No hay preguntas en esta pestaña.'}</div>
+    )}
     {
       loaded && totalPages > 1 && page < totalPages && (
         <a class="btn btn-outline more" href={hrefWith({ page: page + 1 })}>Página siguiente →</a>
@@ -374,8 +417,31 @@ const returnTo = hrefWith({});
     if (event.data?.type === 'detalle:cambio') cambio = true;
   });
 
+  // Buscador con debounce: busca solo 400 ms después de la última tecla (vacío o 2+ letras).
+  // Al volver la página, el foco queda en el input con el cursor al final, para seguir escribiendo.
+  const buscar = document.querySelector<HTMLInputElement>('input[data-buscar]');
+  if (buscar) {
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    const enviado = buscar.value;
+    buscar.addEventListener('input', () => {
+      clearTimeout(espera);
+      const valor = buscar.value.trim();
+      if (valor === enviado.trim() || (valor.length > 0 && valor.length < 2)) return;
+      espera = setTimeout(() => buscar.form?.requestSubmit(), 400);
+    });
+    if (sessionStorage.getItem('buscar-foco') === '1') {
+      sessionStorage.removeItem('buscar-foco');
+      buscar.focus();
+      buscar.setSelectionRange(buscar.value.length, buscar.value.length);
+    }
+    buscar.form?.addEventListener('submit', () => {
+      if (document.activeElement === buscar) sessionStorage.setItem('buscar-foco', '1');
+    });
+  }
+
   // Cualquier cambio en fechas u orden filtra solo, y vuelve a la página 1
   // (el form no envía "page").
+
   document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('form.controls select').forEach((el) =>
     el.addEventListener('change', () => el.form?.requestSubmit()),
   );
