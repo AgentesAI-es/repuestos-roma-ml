@@ -157,6 +157,30 @@ test('respuesta no 2xx: error tipado sin la clave en el mensaje', async () => {
   expect(err.message).not.toContain('sk-or-secreta');
 });
 
+test('respuesta no 2xx: el mensaje trae el cuerpo recortado, sin la clave aunque el cuerpo la repita', async () => {
+  const cuerpo = '{"error":{"message":"Model typesafe/jev-1.6 does not exist","code":400}}';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(cuerpo, { status: 400 }));
+  const err = await clasificarConJev(entrada).catch((e) => e);
+  expect(err).toBeInstanceOf(JevError);
+  expect(err.message).toBe(`Jev: HTTP 400 ${cuerpo}`);
+
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(`clave sk-or-secreta ${'x'.repeat(1000)}`, { status: 401 }));
+  const largo = await clasificarConJev(entrada).catch((e) => e);
+  expect(largo.message).not.toContain('sk-or-secreta');
+  expect(largo.message).toContain('clave *** xxx');
+  expect(largo.message.length).toBeLessThanOrEqual('Jev: HTTP 401 '.length + 301);
+});
+
+test('JEV_MODEL y OPENROUTER_URL se usan sin espacios alrededor', async () => {
+  setEnv({ JEV_MODEL: ' typesafe/jev-1.16 ', OPENROUTER_URL: ' https://openrouter.ai/ ' });
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ answers: { resultado: choice('contenido'), motivo: choice('falto_pedir_dato') } }));
+  const r = await clasificarConJev(entrada);
+  const [url, init] = fetch.mock.calls[0]!;
+  expect(String(url)).toBe('https://openrouter.ai/api/v1/decisions');
+  expect(JSON.parse(String(init?.body)).model).toBe('typesafe/jev-1.16');
+  expect(r?.modelo).toBe('typesafe/jev-1.16');
+});
+
 test('cuerpo que no es JSON ni objeto: error tipado', async () => {
   vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('no es json', { status: 200 }));
   await expect(clasificarConJev(entrada)).rejects.toBeInstanceOf(JevError);

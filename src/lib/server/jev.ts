@@ -15,8 +15,24 @@
 import { JEV_MODEL, OPENROUTER_API_KEY, OPENROUTER_TIMEOUT_MS, OPENROUTER_URL } from 'astro:env/server';
 import { MOTIVOS_JEV, type Clasificacion, type Motivo } from '../clasificacion';
 
-/** `OPENROUTER_URL` sin barra final + el camino de la API de Decisions. */
-export const urlDeDecisiones = () => `${OPENROUTER_URL.replace(/[/]+$/, '')}/api/v1/decisions`;
+/** `OPENROUTER_URL` sin espacios ni barra final + el camino de la API de Decisions. */
+export const urlDeDecisiones = () => `${OPENROUTER_URL.trim().replace(/[/]+$/, '')}/api/v1/decisions`;
+
+/** `JEV_MODEL` sin espacios alrededor: con un espacio de más OpenRouter responde 400 "does not exist". */
+const modelo = () => JEV_MODEL.trim();
+
+/** Hasta 300 caracteres del cuerpo de un error, sin la clave (por si el servidor la repite). */
+const cuerpoDeError = async (res: Response) => {
+  let texto = '';
+  try {
+    texto = await res.text();
+  } catch {
+    return '';
+  }
+  if (OPENROUTER_API_KEY) texto = texto.replaceAll(OPENROUTER_API_KEY, '***');
+  texto = texto.replace(/\s+/g, ' ').trim().slice(0, 300);
+  return texto ? ` ${texto}` : '';
+};
 
 export class JevError extends Error {
   constructor(message: string) {
@@ -88,7 +104,7 @@ export async function clasificarConJev(entrada: EntradaJev): Promise<ResultadoJe
       method: 'POST',
       headers: { authorization: `Bearer ${OPENROUTER_API_KEY}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: JEV_MODEL,
+        model: modelo(),
         state: {
           pregunta: entrada.pregunta,
           respuesta_agente: entrada.respuestaAgente,
@@ -101,7 +117,7 @@ export async function clasificarConJev(entrada: EntradaJev): Promise<ResultadoJe
   } catch (err) {
     throw new JevError(`Jev: no respondió (${err instanceof Error ? err.name : 'error'})`);
   }
-  if (!res.ok) throw new JevError(`Jev: HTTP ${res.status}`);
+  if (!res.ok) throw new JevError(`Jev: HTTP ${res.status}${await cuerpoDeError(res)}`);
 
   let json: { model?: unknown; answers?: unknown } | null;
   try {
@@ -125,6 +141,6 @@ export async function clasificarConJev(entrada: EntradaJev): Promise<ResultadoJe
     clasificacion: resultado.choice as ResultadoJev['clasificacion'],
     motivo: motivo as Motivo,
     confianza: resultado.confidence,
-    modelo: typeof json?.model === 'string' && json.model ? json.model : JEV_MODEL,
+    modelo: typeof json?.model === 'string' && json.model ? json.model : modelo(),
   };
 }
