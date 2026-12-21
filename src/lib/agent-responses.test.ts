@@ -107,17 +107,25 @@ describe('pestaña Sin responder unificada', () => {
   it('las demás pestañas siguen igual', () => {
     expect(enPestana('aprobadas', map, { id: 2, status: 'UNANSWERED' })).toBe(true);
     expect(enPestana('aprobadas', map, { id: 1, status: 'UNANSWERED' })).toBe(false);
-    expect(enPestana('respondida', map, { id: 2, status: 'UNANSWERED' })).toBe(true);
-    expect(enPestana('respondida', map, { id: 3, status: 'ANSWERED' })).toBe(true);
-    expect(enPestana('respondida', map, { id: 3, status: 'UNANSWERED' })).toBe(false);
     expect(enPestana('todas', map, { id: 3, status: 'UNANSWERED' })).toBe(true);
+  });
+
+  it('Aprobadas muestra solo las aprobadas tal cual; Editadas, solo las editadas', () => {
+    const conEditada: AgentResponseMap = new Map([...map, [5, fila(5, 'editado')]]);
+    expect(enPestana('aprobadas', conEditada, { id: 2, status: 'ANSWERED' })).toBe(true);
+    expect(enPestana('aprobadas', conEditada, { id: 5, status: 'ANSWERED' })).toBe(false);
+    expect(enPestana('editadas', conEditada, { id: 5, status: 'ANSWERED' })).toBe(true);
+    expect(enPestana('editadas', conEditada, { id: 2, status: 'ANSWERED' })).toBe(false);
+    expect(enPestana('editadas', conEditada, { id: 1, status: 'UNANSWERED' })).toBe(false);
   });
 
   it('los links viejos a "Para revisar" abren Sin responder', () => {
     expect(tabDeParametro('pendiente')).toBe('sin_responder');
     expect(tabDeParametro('sin_responder')).toBe('sin_responder');
     expect(tabDeParametro('aprobadas')).toBe('aprobadas');
-    expect(tabDeParametro('respondida')).toBe('respondida');
+    expect(tabDeParametro('editadas')).toBe('editadas');
+    // "Respondidas" se sacó: los links viejos abren Todas.
+    expect(tabDeParametro('respondida')).toBe('todas');
     expect(tabDeParametro('todas')).toBe('todas');
     expect(tabDeParametro('cualquiera')).toBe(null);
     expect(tabDeParametro(null)).toBe(null);

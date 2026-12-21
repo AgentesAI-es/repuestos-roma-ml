@@ -50,22 +50,27 @@ export function agentStatusOf(map: AgentResponseMap, question: Pick<Question, 'i
  * Las pestañas de la bandeja. "Sin responder" junta lo que nadie respondió y
  * lo que el agente propuso y espera revisión (antes "Para revisar").
  */
-export type Tab = 'sin_responder' | 'aprobadas' | 'respondida' | 'todas';
+export type Tab = 'sin_responder' | 'aprobadas' | 'editadas' | 'todas';
 
-const TABS_VALIDAS: Tab[] = ['sin_responder', 'aprobadas', 'respondida', 'todas'];
+const TABS_VALIDAS: Tab[] = ['sin_responder', 'aprobadas', 'editadas', 'todas'];
 
-/** La pestaña pedida en la URL; `pendiente` (la vieja "Para revisar") abre "Sin responder". */
+/**
+ * La pestaña pedida en la URL. Los links viejos siguen andando: `pendiente`
+ * ("Para revisar") abre "Sin responder" y `respondida` ("Respondidas", que se sacó) abre "Todas".
+ */
 export function tabDeParametro(valor: string | null | undefined): Tab | null {
   if (valor === 'pendiente') return 'sin_responder';
+  if (valor === 'respondida') return 'todas';
   return (TABS_VALIDAS as (string | null | undefined)[]).includes(valor) ? (valor as Tab) : null;
 }
 
 /** Si una pregunta va en esa pestaña, según ML y la fila del agente. */
 export function enPestana(tab: Tab, map: AgentResponseMap, question: Pick<Question, 'id' | 'status'>): boolean {
   if (tab === 'todas') return true;
-  if (tab === 'aprobadas') return ['aprobado', 'editado'].includes(map.get(question.id)?.status ?? '');
+  // Aprobadas: tal cual las propuso el agente. Editadas: corregidas por una persona antes de enviar.
+  if (tab === 'aprobadas') return map.get(question.id)?.status === 'aprobado';
+  if (tab === 'editadas') return map.get(question.id)?.status === 'editado';
   const estado = agentStatusOf(map, question);
-  if (tab === 'respondida') return estado === 'respondida';
   // Sin responder es lo que ML tiene sin responder, aunque se haya aprobado en el panel en modo
   // privado (no se publicó): así la lista coincide con el número de la cuenta, que sale de ML.
   return question.status === 'UNANSWERED' || estado !== 'respondida';
