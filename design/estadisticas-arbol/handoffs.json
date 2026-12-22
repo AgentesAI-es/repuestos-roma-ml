@@ -3,12 +3,14 @@
   "chosen": "02-arbol-horizontal.html",
   "handoffs": {
     "02-arbol-horizontal.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-12-22T00:37:03.050Z",
       "startedAt": "2026-12-22T00:37:12.304Z",
-      "implementedAt": null,
-      "feature": "odd/tasks/estadisticas-listo-directo.md"
+      "implementedAt": "2026-12-22T01:00:31.220Z",
+      "feature": "odd/tasks/estadisticas-listo-directo.md",
+      "note": "Implemented in src/pages/estadisticas.astro (1dd670d + axis tweaks up to 5bff4eb); approved by the user on the local preview.",
+      "previewUrl": "http://localhost:4321/estadisticas?connection=8"
     }
   }
 }
