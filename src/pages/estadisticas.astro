@@ -449,7 +449,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         scales: {
-          x: { stacked: true, grid: { display: false }, border: { display: true, color: color('--text-muted') } },
+          x: { stacked: true, grid: { display: false }, border: { display: true, color: color('--text-muted') }, ticks: { font: { lineHeight: 2 } } },
           y: { stacked: true, min: 0, max: 100, afterFit: (scale) => { scale.width = Math.max(scale.width, 90); }, ticks: { callback: (v) => `${v} %` } },
         },
         plugins: {
