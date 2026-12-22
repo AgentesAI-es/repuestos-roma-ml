@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-arbol-horizontal.html",
+  "handoffs": {
+    "02-arbol-horizontal.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-22T00:37:03.050Z",
+      "startedAt": "2026-12-22T00:37:12.304Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/estadisticas-listo-directo.md"
+    }
+  }
+}

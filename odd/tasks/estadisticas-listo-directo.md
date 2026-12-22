@@ -21,6 +21,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **S14** — Cards regrouped as a tree (user summary verbatim in L28): Todas → Pendientes / Revisadas; Revisadas → "¿Requirió revisión?" No (agent mark lista) / Sí (a revisar), each split into utilizables / no utilizables with counts and %; and "Aprobación": Aprobadas / Editadas, Editadas split into utilizables / no utilizables. Parent decisions: Pendientes counted within the Desde/Hasta range (by proposal date) so Todas adds up; "Sí" also split into utilizables / no utilizables.
 - **S15** — Decision chart (user choice): "Barras 100 % por día, con meta (Recomendado)" — only the answers the agent did not send to review (revisión = false), per day of the range: utilizables vs no utilizables as 100 % stacked bars, the 90 % goal line, n per day. Replaces the readiness line chart (the "Utilizables (todas)" line is dropped).
 - **S16** — Keep (user choice): "Respuestas por día" chart and the result and motive tables. Mockup first (user choice: "Boceto primero (Recomendado)") with gentle-design under design/<slug>/ before implementation.
+- **S17** — Results table (user, verbatim): "agrupar mejor los Resultado de las revisadas abajo del todo. Agrupa Aprobadas sin cambios , retoque menor y solo forma Mostrando utilizables asi cierran los numeros" and "engloba con un border fino del mismo color el agrupamiento utilizables/no utilizables" → group "Utilizables" (aprobada, forma, retoque menor) and "No utilizables" (complemento, contenido), each with its subtotal and a thin border in its color (green / red); footer Clasificadas = 100 % and Sin clasificar.
 
 ## Tasks
 
@@ -35,8 +36,8 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **T8** — S10 — worker (context backstop) — dd/mm/aaaa date filter in /estadisticas and / — Risk: none — commit: d1fb6b7 ✅
 - **T9** — S11 — inline — content-change % among agent-marked listas in the mark card — Risk: none — commit: pending
 - **T10** — S12, S13 — worker (context backstop) — readiness chart per day of the selected range, verdict over the range, line names — Risk: none — commit: df2e533 ✅
-- **T11** — S14-S16 — worker (context backstop) — static HTML mockup of the regrouped stats page — Risk: none — commit: pending
-- **T12** — S14-S16 — pending mockup approval — implement — Risk: none — commit: pending
+- **T11** — S14-S17 — worker + inline — mockup design/estadisticas-arbol/02-arbol-horizontal.html (approved) — Risk: none — commit: see L30 ✅
+- **T12** — S14-S17 — worker (context backstop) — implement artboard 02 in /estadisticas — Risk: none — commit: pending
 
 ## Log
 
@@ -116,3 +117,5 @@ Editadas -> 31 (47%)
 - utilizables -> 1
 - no utilizables -> 30 (46%)
 ```
+- **L29** — User approved artboard 02 (horizontal tree): "Quedo hermoso", then S17, then "Me encanta, vamos con esto entonces". Mockup numbers fixed so the tree and table agree (Sí: 18 utilizables / 12 no). Open choice not answered by the user: base of the Editadas split %; implemented as in the approved artboard (% of Editadas).
+- **L30** — Mockup committed with T11 (design/estadisticas-arbol/).

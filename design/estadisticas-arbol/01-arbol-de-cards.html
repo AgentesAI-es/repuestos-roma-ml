@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estadísticas de revisión — árbol de cards</title>
+<style>
+:root{
+  /* valores reales del tema oscuro de src/styles/global.css */
+  --bg:rgb(28 29 32);--surface:rgb(28 30 34);--surface-2:rgb(24 25 27);
+  --border:rgb(46 49 53);--text:rgb(237 238 240);--text-muted:rgb(176 180 186);--text-faint:rgb(119 123 132);
+  --brand:rgb(39 129 246);--link:rgb(126 182 255);
+  --si:rgb(11 216 182);--si-bg:rgb(13 45 42);
+  --no:rgb(255 148 157);--no-bg:rgb(58 20 30);
+  --revision:rgb(255 202 22);--revision-bg:rgb(48 32 8);
+  --sin:rgb(176 180 186);--sin-bg:rgb(33 34 37);
+  --radius:12px;color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,system-ui,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Tahoma,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.container{min-width:0;max-width:1320px;margin:0 auto;padding:0 24px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
+.muted{color:var(--text-muted)}
+a{color:var(--link)}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:0;border-radius:8px;background:rgb(105 110 119/.1);color:var(--text);font-family:inherit;font-size:14px;font-weight:500;text-decoration:none;cursor:pointer}
+.btn:hover{background:rgb(105 110 119/.2)}
+.btn.ghost{background:transparent}
+.accounts{border-bottom:1px solid var(--border);padding:10px 0;font-size:13px;color:var(--text-muted)}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 12px}
+h1{font-size:20px;font-weight:600;margin:0}
+h2{font-size:15px;font-weight:600;margin:0 0 4px}
+h3{font-size:13px;font-weight:600;margin:0}
+.controls{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-bottom:16px}
+.controls label{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted)}
+.field{height:32px;min-height:32px;padding:0 12px;border:0;border-radius:8px;outline:1px solid rgb(60 62 70);background:rgb(255 255 255/.02);color:var(--text);font:inherit;font-size:14px}
+.date{display:inline-flex;align-items:center;gap:4px}
+.date .field{width:116px;font-variant-numeric:tabular-nums}
+.date button{height:32px;width:32px;border:0;border-radius:8px;background:rgb(105 110 119/.1);color:var(--text);cursor:pointer;display:grid;place-items:center}
+.date button:hover{background:rgb(105 110 119/.2)}
+
+/* ---------- Árbol ---------- */
+.section{padding:16px;margin-bottom:16px}
+.section>header{margin-bottom:12px}
+.section>header p{margin:0;font-size:12px}
+.tree,.tree ul{list-style:none;margin:0;padding:0}
+.tree ul{margin-left:14px;padding-left:18px;border-left:2px solid var(--border)}
+.tree li{min-width:0;position:relative;margin-top:10px}
+.tree ul>li::before{content:"";position:absolute;left:-18px;top:22px;width:18px;border-top:2px solid var(--border)}
+.node{display:flex;flex-direction:column;gap:2px;padding:10px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);border-left-width:4px}
+.node .lbl{font-size:13px;color:var(--text-muted)}
+.node .val{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.node .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.node .pct{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.node .of{font-size:12px;color:var(--text-muted)}
+.node.root{border-left-color:var(--brand)}
+.node.pend{border-left-color:var(--sin)}
+.node.rev{border-left-color:var(--brand)}
+.node.ok{border-left-color:var(--si)} .node.ok .big,.node.ok .pct{color:var(--si)}
+.node.bad{border-left-color:var(--no)} .node.bad .big,.node.bad .pct{color:var(--no)}
+.node.apr{border-left-color:var(--si)} .node.apr .big{color:var(--si)}
+.node.edi{border-left-color:var(--revision)} .node.edi .big{color:var(--revision)}
+.node.direct{background:var(--si-bg);border-color:var(--si)}
+.node.small .big{font-size:18px}
+.tag{display:inline-block;margin-top:4px;padding:1px 8px;border-radius:999px;background:var(--si);color:#04201b;font-size:11px;font-weight:600;width:fit-content}
+.bar{display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:6px;background:var(--sin-bg)}
+.bar i{display:block;height:100%}
+.bar .a{background:var(--si)} .bar .b{background:var(--no)}
+.groups{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
+.group{border:1px dashed var(--border);border-radius:10px;padding:12px}
+.group>p{margin:0 0 4px;font-size:12px}
+.group>.tree>li:first-child{margin-top:6px}
+.def{margin:14px 0 0;padding:8px 12px;border-radius:8px;background:var(--sin-bg);font-size:12px;color:var(--text-muted)}
+.def b{color:var(--text)}
+
+/* ---------- Gráficos ---------- */
+.veredicto{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 14px;font-size:14px}
+.badge{padding:2px 10px;border-radius:999px;font-weight:600;font-size:13px}
+.badge.todavia{background:var(--revision);color:#2a1d00}
+.chartwrap{display:grid;grid-template-columns:40px minmax(0,1fr);gap:0 6px}
+.yaxis{position:relative;height:220px;font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.yaxis span{position:absolute;right:0;transform:translateY(50%)}
+.plot{position:relative;min-width:0}
+.grid{position:absolute;left:0;right:0;top:0;height:220px;pointer-events:none}
+.grid i{position:absolute;left:0;right:0;border-top:1px solid var(--border)}
+.goal{position:absolute;left:0;right:0;border-top:2px dashed var(--revision);z-index:2}
+.goal span{position:absolute;right:0;top:-22px;font-size:11px;font-weight:600;color:var(--revision);background:var(--surface);padding:0 4px}
+.days{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:6px;position:relative}
+.day{display:flex;flex-direction:column;align-items:center;min-width:0}
+.col,.col2{width:100%;max-width:44px;height:220px;display:flex;flex-direction:column;border-radius:4px 4px 0 0;overflow:hidden;position:relative}
+.col2{justify-content:flex-end}
+.col.empty{border:1px dashed var(--border);justify-content:center;align-items:center}
+.nodata{font-size:10px;color:var(--text-faint);text-align:center;line-height:1.2}
+.seg{display:block;width:100%;position:relative}
+.seg.si{background:var(--si)} .seg.no{background:var(--no)} .seg.ed{background:var(--revision)} .seg.sinc{background:var(--sin)}
+.seg em{font-style:normal;position:absolute;left:0;right:0;bottom:2px;text-align:center;font-size:10px;font-weight:700;color:#04201b}
+.n{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:4px}
+.lbl-d{font-size:11px;color:var(--text-muted);white-space:nowrap}
+.lbl-d i{font-style:normal;color:var(--text-faint)}
+.nrow{grid-column:2;font-size:11px;color:var(--text-faint);margin:2px 0 0}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);margin:12px 0 0;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block}
+.sw.dash{background:none;border-top:2px dashed var(--revision);height:0;width:18px;border-radius:0}
+.note{font-size:12px;margin:10px 0 0}
+.tablas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px}
+.tabla{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+.tabla th,.tabla td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
+.tabla th{color:var(--text-muted);font-weight:500}
+.tabla .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tabla tr.total td{font-weight:600}
+.tabla tfoot td{color:var(--text-muted);border-bottom:0}
+.proto{margin:24px 0;font-size:12px}
+
+@media (max-width:900px){.groups{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){
+  .container{padding:0 12px}
+  .section{padding:12px}
+  .tree ul{margin-left:6px;padding-left:12px}
+  .tree ul>li::before{left:-12px;width:12px}
+  .node .big{font-size:20px}
+  .days{gap:2px}
+  .lbl-d i{display:none}
+  .n{font-size:10px}
+  .seg em{display:none}
+  .chartwrap{grid-template-columns:30px minmax(0,1fr);gap:0 2px}
+  .head{flex-wrap:wrap}
+}
+@media (prefers-reduced-motion:no-preference){.col,.col2{transition:filter .1s}.col:hover,.col2:hover{filter:brightness(1.15)}}
+</style>
+</head>
+<body>
+<nav class="accounts" aria-label="Cuentas de Mercado Libre"><div class="container">Repuestos Roma · Danawarnes</div></nav>
+<main class="container">
+  <div class="head">
+    <h1>Estadísticas de revisión</h1>
+    <a href="#" class="btn ghost">← Bandeja</a>
+  </div>
+
+  <form class="controls" onsubmit="return false" aria-label="Filtros">
+    <label>Cuenta
+      <select class="field" name="connection"><option>Repuestos Roma</option><option>Danawarnes</option></select>
+    </label>
+    <label>Desde
+      <span class="date"><input class="field" value="08/12/2026" inputmode="numeric" placeholder="dd/mm/aaaa" aria-label="Desde (dd/mm/aaaa)"><button type="button" aria-label="Elegir fecha desde"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5 1.5v3M11 1.5v3"/></svg></button></span>
+    </label>
+    <label>Hasta
+      <span class="date"><input class="field" value="21/12/2026" inputmode="numeric" placeholder="dd/mm/aaaa" aria-label="Hasta (dd/mm/aaaa)"><button type="button" aria-label="Elegir fecha hasta"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5 1.5v3M11 1.5v3"/></svg></button></span>
+    </label>
+    <a href="#" class="btn ghost">Quitar fechas</a>
+  </form>
+
+  <!-- ===== S14: árbol de cards ===== -->
+  <section class="card section" aria-labelledby="t-arbol">
+    <header>
+      <h2 id="t-arbol">Cómo se reparten las respuestas</h2>
+      <p class="muted">Cada porcentaje dice de qué grupo es: se lee siempre contra el nivel de arriba.</p>
+    </header>
+    <ul class="tree">
+      <li>
+        <div class="node root"><span class="lbl">Todas · propuestas del rango</span><span class="val"><span class="big">80</span></span></div>
+        <ul>
+          <li>
+            <div class="node pend"><span class="lbl">Pendientes</span><span class="val"><span class="big">14</span><span class="pct">17,5 %</span><span class="of">de Todas</span></span></div>
+          </li>
+          <li>
+            <div class="node rev"><span class="lbl">Revisadas</span><span class="val"><span class="big">66</span><span class="pct">82,5 %</span><span class="of">de Todas</span></span>
+              <div class="bar" aria-hidden="true"><i style="width:17.5%;background:var(--sin)"></i><i style="width:82.5%;background:var(--brand)"></i></div></div>
+
+            <div class="groups">
+              <!-- Grupo 1: marca del agente -->
+              <section class="group" aria-labelledby="g-rev">
+                <h3 id="g-rev">¿Requirió revisión? <span class="muted" style="font-weight:400">(marca del agente)</span></h3>
+                <p class="muted">Porcentajes sobre las 66 revisadas.</p>
+                <ul class="tree">
+                  <li>
+                    <div class="node ok direct"><span class="lbl">No · el agente marcó “Lista para publicar”</span><span class="val"><span class="big">36</span><span class="pct">54,5 %</span><span class="of">de Revisadas</span></span>
+                      <span class="tag">= lo que enviaría la publicación directa</span>
+                      <div class="bar" aria-hidden="true"><i class="a" style="width:50%"></i><i class="b" style="width:50%"></i></div></div>
+                    <ul>
+                      <li><div class="node ok small"><span class="lbl">utilizables</span><span class="val"><span class="big">18</span><span class="pct">50 %</span><span class="of">de las 36 “No”</span></span></div></li>
+                      <li><div class="node bad small"><span class="lbl">no utilizables</span><span class="val"><span class="big">18</span><span class="pct">50 %</span><span class="of">de las 36 “No”</span></span></div></li>
+                    </ul>
+                  </li>
+                  <li>
+                    <div class="node rev"><span class="lbl">Sí · el agente la mandó a revisar</span><span class="val"><span class="big">30</span><span class="pct">45,5 %</span><span class="of">de Revisadas</span></span>
+                      <div class="bar" aria-hidden="true"><i class="a" style="width:40%"></i><i class="b" style="width:60%"></i></div></div>
+                    <ul>
+                      <li><div class="node ok small"><span class="lbl">utilizables</span><span class="val"><span class="big">12</span><span class="pct">40 %</span><span class="of">de las 30 “Sí”</span></span></div></li>
+                      <li><div class="node bad small"><span class="lbl">no utilizables</span><span class="val"><span class="big">18</span><span class="pct">60 %</span><span class="of">de las 30 “Sí”</span></span></div></li>
+                    </ul>
+                  </li>
+                </ul>
+              </section>
+
+              <!-- Grupo 2: aprobación -->
+              <section class="group" aria-labelledby="g-apr">
+                <h3 id="g-apr">Aprobación <span class="muted" style="font-weight:400">(qué hizo el asesor)</span></h3>
+                <p class="muted">Porcentajes sobre las 66 revisadas.</p>
+                <ul class="tree">
+                  <li>
+                    <div class="node apr"><span class="lbl">Aprobadas directo</span><span class="val"><span class="big">35</span><span class="pct">53 %</span><span class="of">de Revisadas</span></span>
+                      <div class="bar" aria-hidden="true"><i class="a" style="width:100%"></i></div></div>
+                  </li>
+                  <li>
+                    <div class="node edi"><span class="lbl">Editadas</span><span class="val"><span class="big">31</span><span class="pct">47 %</span><span class="of">de Revisadas</span></span>
+                      <div class="bar" aria-hidden="true"><i class="a" style="width:3.2%"></i><i class="b" style="width:96.8%"></i></div></div>
+                    <ul>
+                      <li><div class="node ok small"><span class="lbl">utilizables</span><span class="val"><span class="big">1</span><span class="pct">3,2 %</span><span class="of">de las 31 editadas</span></span></div></li>
+                      <li><div class="node bad small"><span class="lbl">no utilizables</span><span class="val"><span class="big">30</span><span class="pct">96,8 %</span><span class="of">de las 31 editadas</span></span></div></li>
+                    </ul>
+                  </li>
+                </ul>
+              </section>
+            </div>
+          </li>
+        </ul>
+      </li>
+    </ul>
+    <p class="def"><b>Utilizable</b> = aprobada sin cambios, o con solo ajustes de forma (saludo, cierre, puntuación) o retoques de hasta 3 palabras. Agregar información (complemento) no cuenta.</p>
+  </section>
+
+  <!-- ===== S15: decisión ===== -->
+  <section class="card section" aria-labelledby="t-decision">
+    <header>
+      <h2 id="t-decision">¿Puede publicar directo?</h2>
+      <p class="muted">Solo cuentan las respuestas con revisión = “No” (las que el agente marcó listas): es lo que saldría publicado sin pasar por un asesor. Meta: 90 % utilizables, con al menos 30 respuestas en el rango.</p>
+    </header>
+    <p class="veredicto"><span class="badge todavia">Todavía no</span>
+      <span><b>Del 08/12 al 21/12: 50 % utilizables</b> entre 36 sin revisión · faltan 40 % para la meta</span></p>
+
+    <div class="chartwrap">
+      <div class="yaxis" aria-hidden="true">
+        <span style="bottom:0">0 %</span><span style="bottom:50%">50 %</span><span style="bottom:100%">100 %</span>
+      </div>
+      <div class="plot">
+        <div class="grid" aria-hidden="true"><i style="top:0"></i><i style="top:50%"></i><i style="top:100%"></i>
+          <div class="goal" style="top:10%"><span>Meta 90 %</span></div></div>
+        <ol class="days" aria-label="Porcentaje de utilizables y no utilizables por día">
+<li class="day"><div class="col empty" role="img" aria-label="08/12: sin respuestas sin revisión"><span class="nodata">sin<br>datos</span></div><span class="n">0</span><span class="lbl-d"><b>08</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="09/12: 50 % utilizables, 50 % no utilizables, sobre 2"><span class="seg no" style="height:50%"></span><span class="seg si" style="height:50%"><em>50</em></span></div><span class="n">2</span><span class="lbl-d"><b>09</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="10/12: 33 % utilizables, 67 % no utilizables, sobre 3"><span class="seg no" style="height:67%"></span><span class="seg si" style="height:33%"><em>33</em></span></div><span class="n">3</span><span class="lbl-d"><b>10</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="11/12: 50 % utilizables, 50 % no utilizables, sobre 4"><span class="seg no" style="height:50%"></span><span class="seg si" style="height:50%"><em>50</em></span></div><span class="n">4</span><span class="lbl-d"><b>11</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="12/12: 33 % utilizables, 67 % no utilizables, sobre 3"><span class="seg no" style="height:67%"></span><span class="seg si" style="height:33%"><em>33</em></span></div><span class="n">3</span><span class="lbl-d"><b>12</b><i>/12</i></span></li>
+<li class="day"><div class="col empty" role="img" aria-label="13/12: sin respuestas sin revisión"><span class="nodata">sin<br>datos</span></div><span class="n">0</span><span class="lbl-d"><b>13</b><i>/12</i></span></li>
+<li class="day"><div class="col empty" role="img" aria-label="14/12: sin respuestas sin revisión"><span class="nodata">sin<br>datos</span></div><span class="n">0</span><span class="lbl-d"><b>14</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="15/12: 33 % utilizables, 67 % no utilizables, sobre 3"><span class="seg no" style="height:67%"></span><span class="seg si" style="height:33%"><em>33</em></span></div><span class="n">3</span><span class="lbl-d"><b>15</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="16/12: 50 % utilizables, 50 % no utilizables, sobre 4"><span class="seg no" style="height:50%"></span><span class="seg si" style="height:50%"><em>50</em></span></div><span class="n">4</span><span class="lbl-d"><b>16</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="17/12: 67 % utilizables, 33 % no utilizables, sobre 3"><span class="seg no" style="height:33%"></span><span class="seg si" style="height:67%"><em>67</em></span></div><span class="n">3</span><span class="lbl-d"><b>17</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="18/12: 60 % utilizables, 40 % no utilizables, sobre 5"><span class="seg no" style="height:40%"></span><span class="seg si" style="height:60%"><em>60</em></span></div><span class="n">5</span><span class="lbl-d"><b>18</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="19/12: 67 % utilizables, 33 % no utilizables, sobre 3"><span class="seg no" style="height:33%"></span><span class="seg si" style="height:67%"><em>67</em></span></div><span class="n">3</span><span class="lbl-d"><b>19</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="20/12: 50 % utilizables, 50 % no utilizables, sobre 4"><span class="seg no" style="height:50%"></span><span class="seg si" style="height:50%"><em>50</em></span></div><span class="n">4</span><span class="lbl-d"><b>20</b><i>/12</i></span></li>
+<li class="day"><div class="col" role="img" aria-label="21/12: 50 % utilizables, 50 % no utilizables, sobre 2"><span class="seg no" style="height:50%"></span><span class="seg si" style="height:50%"><em>50</em></span></div><span class="n">2</span><span class="lbl-d"><b>21</b><i>/12</i></span></li>
+        </ol>
+      </div>
+      <p class="nrow">Debajo de cada día: cantidad de respuestas sin revisión (n). Los días con n chico (menos de 5) varían mucho.</p>
+    </div>
+    <ul class="legend">
+      <li><span class="sw" style="background:var(--si)"></span>Utilizables</li>
+      <li><span class="sw" style="background:var(--no)"></span>No utilizables</li>
+      <li><span class="sw dash"></span>Meta 90 %</li>
+    </ul>
+    <p class="muted note">Días en hora de Argentina, según el rango elegido. El número dentro de cada barra es el % utilizable del día.</p>
+  </section>
+
+  <!-- ===== S16: secciones que se mantienen ===== -->
+  <section class="card section" aria-labelledby="t-dia">
+    <h2 id="t-dia">Respuestas por día</h2>
+    <div class="chartwrap" style="margin-top:10px">
+      <div class="yaxis" aria-hidden="true"><span style="bottom:0">0</span><span style="bottom:50%">5</span><span style="bottom:100%">10</span></div>
+      <div class="plot">
+        <div class="grid" aria-hidden="true"><i style="top:0"></i><i style="top:50%"></i><i style="top:100%"></i></div>
+        <ol class="days" aria-label="Respuestas por día">
+<li class="day"><div class="col2" role="img" aria-label="08/12: 2 aprobadas, 2 editadas, 0 pendientes"><span class="seg sinc" style="height:0%"></span><span class="seg ed" style="height:20%"></span><span class="seg si" style="height:20%"></span></div><span class="n">4</span><span class="lbl-d"><b>08</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="09/12: 3 aprobadas, 3 editadas, 0 pendientes"><span class="seg sinc" style="height:0%"></span><span class="seg ed" style="height:30%"></span><span class="seg si" style="height:30%"></span></div><span class="n">6</span><span class="lbl-d"><b>09</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="10/12: 3 aprobadas, 2 editadas, 1 pendientes"><span class="seg sinc" style="height:10%"></span><span class="seg ed" style="height:20%"></span><span class="seg si" style="height:30%"></span></div><span class="n">6</span><span class="lbl-d"><b>10</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="11/12: 4 aprobadas, 3 editadas, 1 pendientes"><span class="seg sinc" style="height:10%"></span><span class="seg ed" style="height:30%"></span><span class="seg si" style="height:40%"></span></div><span class="n">8</span><span class="lbl-d"><b>11</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="12/12: 2 aprobadas, 2 editadas, 0 pendientes"><span class="seg sinc" style="height:0%"></span><span class="seg ed" style="height:20%"></span><span class="seg si" style="height:20%"></span></div><span class="n">4</span><span class="lbl-d"><b>12</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="13/12: 1 aprobadas, 0 editadas, 0 pendientes"><span class="seg sinc" style="height:0%"></span><span class="seg ed" style="height:0%"></span><span class="seg si" style="height:10%"></span></div><span class="n">1</span><span class="lbl-d"><b>13</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="14/12: 0 aprobadas, 1 editadas, 0 pendientes"><span class="seg sinc" style="height:0%"></span><span class="seg ed" style="height:10%"></span><span class="seg si" style="height:0%"></span></div><span class="n">1</span><span class="lbl-d"><b>14</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="15/12: 3 aprobadas, 2 editadas, 1 pendientes"><span class="seg sinc" style="height:10%"></span><span class="seg ed" style="height:20%"></span><span class="seg si" style="height:30%"></span></div><span class="n">6</span><span class="lbl-d"><b>15</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="16/12: 3 aprobadas, 3 editadas, 1 pendientes"><span class="seg sinc" style="height:10%"></span><span class="seg ed" style="height:30%"></span><span class="seg si" style="height:30%"></span></div><span class="n">7</span><span class="lbl-d"><b>16</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="17/12: 3 aprobadas, 2 editadas, 1 pendientes"><span class="seg sinc" style="height:10%"></span><span class="seg ed" style="height:20%"></span><span class="seg si" style="height:30%"></span></div><span class="n">6</span><span class="lbl-d"><b>17</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="18/12: 4 aprobadas, 3 editadas, 2 pendientes"><span class="seg sinc" style="height:20%"></span><span class="seg ed" style="height:30%"></span><span class="seg si" style="height:40%"></span></div><span class="n">9</span><span class="lbl-d"><b>18</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="19/12: 3 aprobadas, 2 editadas, 2 pendientes"><span class="seg sinc" style="height:20%"></span><span class="seg ed" style="height:20%"></span><span class="seg si" style="height:30%"></span></div><span class="n">7</span><span class="lbl-d"><b>19</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="20/12: 3 aprobadas, 3 editadas, 2 pendientes"><span class="seg sinc" style="height:20%"></span><span class="seg ed" style="height:30%"></span><span class="seg si" style="height:30%"></span></div><span class="n">8</span><span class="lbl-d"><b>20</b><i>/12</i></span></li>
+<li class="day"><div class="col2" role="img" aria-label="21/12: 1 aprobadas, 3 editadas, 3 pendientes"><span class="seg sinc" style="height:30%"></span><span class="seg ed" style="height:30%"></span><span class="seg si" style="height:10%"></span></div><span class="n">7</span><span class="lbl-d"><b>21</b><i>/12</i></span></li>
+        </ol>
+      </div>
+    </div>
+    <ul class="legend">
+      <li><span class="sw" style="background:var(--si)"></span>Aprobadas directo</li>
+      <li><span class="sw" style="background:var(--revision)"></span>Editadas</li>
+      <li><span class="sw" style="background:var(--sin)"></span>Pendientes</li>
+    </ul>
+  </section>
+
+  <div class="tablas">
+    <section class="card section" aria-labelledby="t-res">
+      <h2 id="t-res">Resultado de las revisadas</h2>
+      <table class="tabla">
+        <thead><tr><th>Categoría</th><th class="num">Respuestas</th><th class="num">% de clasificadas</th></tr></thead>
+        <tbody>
+          <tr><td>Aprobada sin cambios</td><td class="num">35</td><td class="num">53,0 %</td></tr>
+          <tr><td>Solo forma (saludo, cierre)</td><td class="num">0</td><td class="num">0 %</td></tr>
+          <tr><td>Retoque menor</td><td class="num">1</td><td class="num">1,5 %</td></tr>
+          <tr><td>Complemento (el asesor agregó información)</td><td class="num">4</td><td class="num">6,1 %</td></tr>
+          <tr><td>El asesor ajustó el contenido</td><td class="num">26</td><td class="num">39,4 %</td></tr>
+          <tr class="total"><td>Utilizables</td><td class="num">36</td><td class="num">54,5 %</td></tr>
+        </tbody>
+        <tfoot><tr><td>Sin clasificar</td><td class="num">0</td><td class="num">no entran en los %</td></tr></tfoot>
+      </table>
+    </section>
+    <section class="card section" aria-labelledby="t-mot">
+      <h2 id="t-mot">Motivos de los ajustes</h2>
+      <table class="tabla">
+        <thead><tr><th>Motivo</th><th class="num">Respuestas</th><th class="num">% con motivo</th></tr></thead>
+        <tbody>
+          <tr><td>Faltaba un dato y el agente lo dejó marcado para el asesor</td><td class="num">12</td><td class="num">40,0 %</td></tr>
+          <tr><td>El agente pidió un dato que el asesor pudo responder directo</td><td class="num">6</td><td class="num">20,0 %</td></tr>
+          <tr><td>Hacía falta pedir un dato que el agente no pidió</td><td class="num">5</td><td class="num">16,7 %</td></tr>
+          <tr><td>Respuesta correcta; el asesor sumó un detalle útil</td><td class="num">4</td><td class="num">13,3 %</td></tr>
+          <tr><td>Stock, otra publicación, aclaraciones técnicas o posventa</td><td class="num">3</td><td class="num">10,0 %</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+  <p class="muted proto">Maqueta estática con datos de ejemplo; no refleja datos reales.</p>
+</main>
+</body>
+</html>
