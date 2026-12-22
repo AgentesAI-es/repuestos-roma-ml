@@ -409,22 +409,20 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
         ctx.fillText(`Meta ${meta} %`, chartArea.right - 4, yMeta - 5);
         ctx.restore();
       },
-      // Rótulos de las dos filas del eje x ("Día" y "Cantidad"), a la izquierda, a la altura de cada línea.
+      // Rótulos de las dos filas del eje x ("Día" y "Respuestas"), alineados con las líneas que dibuja Chart.js.
       afterDraw(chart: Chart) {
         const x = chart.scales.x;
-        if (!x || !chart.chartArea) return;
+        const item = x?.getLabelItems()[0];
+        if (!item || !chart.chartArea) return;
         const { ctx, chartArea } = chart;
-        const font = Chart.defaults.font;
-        const size = Number(font.size ?? 12);
-        const alto = size * 1.2;
-        const y0 = x.top + 3 + alto / 2; // padding de los ticks + media línea
+        const [, y] = item.options.translation as [number, number];
+        const alto = Number(item.font.lineHeight);
         ctx.save();
-        ctx.font = `${size}px ${font.family}`;
+        ctx.font = item.font.string;
         ctx.fillStyle = color("--text-muted");
         ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-        ctx.fillText("Día", chartArea.left - 8, y0);
-        ctx.fillText("Cantidad", chartArea.left - 8, y0 + alto);
+        ctx.textBaseline = item.options.textBaseline as CanvasTextBaseline;
+        ["Día", "Respuestas"].forEach((t, i) => ctx.fillText(t, chartArea.left - 8, y + Number((item.options as { textOffset?: number }).textOffset ?? 0) + i * alto));
         ctx.restore();
       },
     };
