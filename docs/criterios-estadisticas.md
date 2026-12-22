@@ -7,7 +7,7 @@ Qué cuenta cada número de `/estadisticas` y cómo se clasifica cada respuesta.
 - Solo las que **propuso el agente y revisó una persona** en el panel: aprobadas tal cual o editadas antes de enviarse.
 - Lo que se responde directo en Mercado Libre no pasa por el panel y no cuenta.
 - Las fechas son las de **revisión**, en hora de Argentina, dentro del rango Desde/Hasta (por defecto, los últimos 15 días).
-- Las pendientes no entran en ningún %; se muestran aparte.
+- Las pendientes (propuestas sin revisar puestas dentro del mismo rango, por día de propuesta) no son revisadas: se muestran en el árbol como parte de "Todas" y no entran en los % de las revisadas.
 
 ## La marca del agente
 
@@ -57,45 +57,54 @@ Solo se asignan a *Complemento* y *Ajuste de contenido*:
 | Hacía falta pedir un dato que el agente no pidió | Jev, solo si es *Ajuste de contenido*. |
 | Stock, otra publicación sugerida, aclaraciones técnicas o posventa | Jev, solo si es *Ajuste de contenido*. |
 
-## Tarjetas
+## Árbol de tarjetas
 
-| Tarjeta | Cálculo |
-|---|---|
-| Revisadas | Aprobadas + editadas en el rango. |
-| Aprobadas directo | Las que la persona envió tal cual, y su % de las revisadas. |
-| Editadas | Las que la persona corrigió (cualquier cambio, aunque sea de forma), y su % de las revisadas. |
-| El agente mandó a revisar | % marcadas "A revisar" sobre las revisadas **con marca**. |
-| El agente aprobó directo | % marcadas "Lista para publicar" sobre las revisadas con marca. Abajo: **de esas, % editadas por contenido** (complemento o ajuste de contenido, sobre las ya clasificadas). |
-| Pendientes ahora | Propuestas esperando revisión, sin rango de fechas. |
-| Tiempo de revisión | Mediana (y promedio) desde que el agente propone hasta que una persona aprueba o edita. |
+Se lee de izquierda a derecha; cada % dice de qué grupo es (el nivel anterior).
 
-## ¿Listo para publicación directa?
-
-Si se habilita la publicación directa, **solo se publicarían sin revisión las que el agente marca "Lista para publicar"**; las "A revisar" seguirían yendo a revisión. Por eso la meta se mide sobre esas.
-
-| Línea | Cálculo | Uso |
+| Nodo | Cálculo | % de |
 |---|---|---|
-| **Utilizables (según agente)** (verde) | Utilizables ÷ marcadas "Lista para publicar" ya clasificadas. | **Decide la meta.** |
-| **Utilizables (todas)** (amarilla) | Utilizables ÷ todas las revisadas ya clasificadas. | Referencia de calidad general. |
+| **Todas** | Pendientes + Revisadas del rango. | — |
+| **Pendientes** | Propuestas del agente sin revisar cuyo día de propuesta (`creado_en`, hora AR) cae entre Desde y Hasta. Solo las que Mercado Libre sigue teniendo sin responder. | Todas |
+| **Revisadas** | Aprobadas + editadas, por fecha de revisión, en el rango. | Todas |
 
-- Un punto por día del rango elegido. Un día sin clasificadas queda como hueco.
-- Con pocos casos en un día, la línea puede saltar (por ejemplo, a 0 % o 100 %).
-- **Utilizables (según agente)** es lo contrario de "de esas, % editadas por contenido" de la tarjeta "El agente aprobó directo": en el mismo rango suman 100 %.
+Debajo de Revisadas hay dos grupos; los % de cada nodo son sobre las Revisadas:
+
+| Grupo | Nodos | Cada nodo se divide en |
+|---|---|---|
+| **¿Requirió revisión? (marca del agente)** | **No** (`revision_pedida = false`, el agente la marcó "Lista para publicar"; es lo que enviaría la publicación directa) y **Sí** (`true`, la mandó a revisar). | utilizables / no utilizables, con cantidad y % **de ese nodo** |
+| **Aprobación** | **Aprobadas directo** (enviadas tal cual) y **Editadas** (corregidas por una persona, aunque sea solo forma). | Aprobadas: siempre utilizables (100 %). Editadas: utilizables / no utilizables, % **de las Editadas** |
+
+- Los % de utilizables / no utilizables son **sobre las clasificadas** del nodo. Si hay respuestas sin clasificar en el nodo, una nota chica dice cuántas son y que no entran en los %.
+- Las revisadas **sin marca** (anteriores a la marca y fuera del backfill) no están ni en "No" ni en "Sí"; una nota chica en el grupo dice cuántas son. Por eso No + Sí puede ser menos que Revisadas.
+- Sin ninguna respuesta en un nodo, sus % se muestran como "—" (nunca 0 ni NaN).
+- **Tiempo de revisión** (mediana y promedio desde que el agente propone hasta que una persona aprueba o edita) es una línea chica debajo del título del árbol.
+- Ya no hay tarjetas sueltas de "El agente mandó a revisar" / "El agente aprobó directo" ni "Pendientes ahora" (sin rango): quedaron reemplazadas por los nodos del árbol.
+
+## ¿Puede publicar directo?
+
+Si se habilita la publicación directa, **solo se publicarían sin revisión las que el agente marca "Lista para publicar"** (revisión = "No"); las "A revisar" seguirían yendo a revisión. Por eso el gráfico y la meta solo miran esas.
+
+- **Barras al 100 % por día** del rango elegido (los mismos días que "Respuestas por día", hora de Argentina): **utilizables** (verde) vs **no utilizables** (rojo), sobre las clasificadas con revisión = "No". El número dentro de la barra es el % utilizable del día; debajo de cada día está la **n**. Un día sin ninguna se muestra como "sin datos".
+- Línea punteada en la **meta del 90 %**. Con pocos casos en un día (n chico) el % salta mucho.
+- Las respuestas sin clasificar y las sin marca no entran.
 
 **Veredicto**, sobre todo el rango Desde/Hasta:
 
 | Estado | Condición |
 |---|---|
-| Listo | Utilizables (según agente) ≥ **90 %**, con al menos **30** marcadas listas clasificadas en el rango. |
+| Listo | Utilizables ≥ **90 %**, con al menos **30** respuestas con revisión = "No" clasificadas en el rango. |
 | Todavía no | Por debajo del 90 %; muestra cuánto falta. |
-| Sin datos suficientes | Menos de 30 marcadas listas clasificadas en el rango. |
+| Sin datos suficientes | Menos de 30 en el rango. |
 
-La banda sombreada (85–90 %) es el objetivo del informe; la línea punteada es la meta elegida, 90 %.
+El texto dice, por ejemplo: "Del 08/12 al 21/12: 50 % utilizables entre 36 sin revisión · faltan 40 % para la meta".
+
+## Resultado de las revisadas y motivos
+
+La tabla agrupa las 5 categorías en **Utilizables** (aprobada sin cambios, solo forma, retoque menor) y **No utilizables** (complemento, ajuste de contenido). Cada grupo muestra su subtotal, con un borde fino del color del grupo (verde / rojo). Al pie, **Clasificadas** (100 %) y **Sin clasificar** (no entran en los %). Todos los % son sobre las clasificadas. La tabla de **Motivos** da el % sobre las respuestas que tienen motivo.
 
 ## Ejemplo
 
-El agente marcó 44 respuestas como "Lista para publicar" y 33 salieron utilizables (aprobadas tal cual, solo forma o retoque de hasta 3 palabras):
+El agente marcó 44 respuestas como "Lista para publicar" (revisión = "No") y 33 salieron utilizables (aprobadas tal cual, solo forma o retoque de hasta 3 palabras):
 
-- Utilizables (según agente) = 33 ÷ 44 = **75 %**.
-- De esas, editadas por contenido = 11 ÷ 44 = **25 %**.
+- Utilizables = 33 ÷ 44 = **75 %**; no utilizables = 11 ÷ 44 = **25 %**.
 - Con publicación directa, 1 de cada 4 respuestas que el agente daba por listas habría salido con un error de contenido. La meta es que sea como mucho 1 de cada 10.

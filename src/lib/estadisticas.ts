@@ -169,28 +169,16 @@ export interface DiaUtilizable {
   pctUtilizableListas: number | null;
 }
 
-/**
- * De las revisadas que el agente marcó "Lista para publicar" y ya están clasificadas,
- * cuántas tuvieron un cambio de contenido: no utilizables (complemento o contenido;
- * forma y retoque menor no cuentan). Las sin clasificar y las sin marca no entran.
- */
-export function cambiosEnListas(filas: FilaResultado[]): { clasificadas: number; conCambio: number; pct: number | null } {
-  let clasificadas = 0;
-  let conCambio = 0;
-  for (const f of filas) {
-    if (f.revisionPedida !== false || !f.clasificacion) continue;
-    clasificadas += f.n;
-    if (!esUtilizable(f.clasificacion)) conCambio += f.n;
-  }
-  return { clasificadas, conCambio, pct: clasificadas ? (conCambio / clasificadas) * 100 : null };
-}
-
 export interface ResultadoRevisadas {
   /** Con los 5 conteos y los totales del rango; los % son sobre las clasificadas. */
   categorias: { clasificacion: Clasificacion; n: number; pct: number | null }[];
   clasificadas: number;
+  /** Aprobada + forma + retoque menor. */
   utilizables: number;
   pctUtilizables: number | null;
+  /** Complemento + contenido. */
+  noUtilizables: number;
+  pctNoUtilizables: number | null;
   sinClasificar: number;
   /** % sobre las filas que tienen motivo. */
   motivos: { motivo: Motivo; n: number; pct: number | null }[];
@@ -198,6 +186,134 @@ export interface ResultadoRevisadas {
 }
 
 const pct = (n: number, d: number) => (d ? (n / d) * 100 : null);
+
+/** Un grupo de respuestas partido en utilizables / no utilizables; los % son sobre las clasificadas del grupo. */
+export interface DivisionUtilizable {
+  /** Todas las del grupo, clasificadas o no. */
+  total: number;
+  clasificadas: number;
+  sinClasificar: number;
+  utilizables: number;
+  noUtilizables: number;
+  pctUtilizables: number | null;
+  pctNoUtilizables: number | null;
+}
+
+/** Un nodo del árbol: su cantidad, su % del nivel de arriba (null con denominador 0) y su división. */
+export interface NodoArbol {
+  n: number;
+  pct: number | null;
+  division: DivisionUtilizable;
+}
+
+export interface ArbolDeCards {
+  todas: number;
+  /** % de Todas. */
+  pendientes: { n: number; pct: number | null };
+  revisadas: { n: number; pct: number | null };
+  revision: {
+    /** Revisión = No: el agente la marcó "Lista para publicar" (`revision_pedida = false`). % de las Revisadas. */
+    no: NodoArbol;
+    /** Revisión = Sí: el agente la marcó "A revisar" (`true`). */
+    si: NodoArbol;
+    /** Revisadas sin marca del agente (anteriores a la marca): no están ni en No ni en Sí. */
+    sinMarca: number;
+  };
+  aprobacion: {
+    /** % de las Revisadas. Siempre utilizables. */
+    aprobadas: NodoArbol;
+    /** % de las Revisadas; se divide entre las editadas clasificadas. */
+    editadas: NodoArbol;
+  };
+}
+
+function dividir(total: number, utilizables: number, noUtilizables: number): DivisionUtilizable {
+  const clasificadas = utilizables + noUtilizables;
+  return {
+    total,
+    clasificadas,
+    sinClasificar: Math.max(0, total - clasificadas),
+    utilizables,
+    noUtilizables,
+    pctUtilizables: pct(utilizables, clasificadas),
+    pctNoUtilizables: pct(noUtilizables, clasificadas),
+  };
+}
+
+/**
+ * El árbol de cards: Todas = Pendientes + Revisadas; las Revisadas se reparten por la marca del
+ * agente (No = lista / Sí = a revisar, más las sin marca) y por aprobación (aprobadas / editadas),
+ * cada grupo con su división utilizables / no utilizables. `aprobadas` y `editadas` son los totales
+ * por estado de las revisadas; `filas`, el agregado por clasificación y marca (las mismas revisadas).
+ * Los % de utilizables son sobre las clasificadas del grupo; las sin clasificar se cuentan aparte.
+ */
+export function arbolDeCards(filas: FilaResultado[], { aprobadas, editadas, pendientes }: { aprobadas: number; editadas: number; pendientes: number }): ArbolDeCards {
+  const revisadas = aprobadas + editadas;
+  const todas = pendientes + revisadas;
+  const marca = {
+    no: { n: 0, util: 0, noUtil: 0 },
+    si: { n: 0, util: 0, noUtil: 0 },
+  };
+  let editUtil = 0;
+  let editNoUtil = 0;
+  for (const f of filas) {
+    const m = f.revisionPedida === false ? marca.no : f.revisionPedida === true ? marca.si : null;
+    if (m) m.n += f.n;
+    if (!f.clasificacion) continue;
+    const util = esUtilizable(f.clasificacion);
+    if (m) {
+      if (util) m.util += f.n;
+      else m.noUtil += f.n;
+    }
+    // "aprobada" solo sale de las aprobadas; el resto de las clasificaciones, de las editadas.
+    if (f.clasificacion !== 'aprobada') {
+      if (util) editUtil += f.n;
+      else editNoUtil += f.n;
+    }
+  }
+  const nodo = (n: number, division: DivisionUtilizable): NodoArbol => ({ n, pct: pct(n, revisadas), division });
+  return {
+    todas,
+    pendientes: { n: pendientes, pct: pct(pendientes, todas) },
+    revisadas: { n: revisadas, pct: pct(revisadas, todas) },
+    revision: {
+      no: nodo(marca.no.n, dividir(marca.no.n, marca.no.util, marca.no.noUtil)),
+      si: nodo(marca.si.n, dividir(marca.si.n, marca.si.util, marca.si.noUtil)),
+      sinMarca: Math.max(0, revisadas - marca.no.n - marca.si.n),
+    },
+    aprobacion: {
+      aprobadas: nodo(aprobadas, dividir(aprobadas, aprobadas, 0)),
+      editadas: nodo(editadas, dividir(editadas, editUtil, editNoUtil)),
+    },
+  };
+}
+
+/** Un día del gráfico "¿Puede publicar directo?": solo revisión = No (marcadas listas), clasificadas. */
+export interface DiaDecision {
+  /** "YYYY-MM-DD" */
+  dia: string;
+  n: number;
+  utilizables: number;
+  noUtilizables: number;
+  /** null con n = 0 (el día se dibuja como "sin datos"). */
+  pctUtilizables: number | null;
+  pctNoUtilizables: number | null;
+}
+
+/**
+ * Una barra por cada día de `dias` (los mismos que "Respuestas por día"), en ese orden: de las
+ * marcadas listas y clasificadas, utilizables vs no utilizables. Los días sin ninguna quedan en 0 y % null.
+ */
+export function diasDecision(filas: FilaResultado[], dias: string[]): DiaDecision[] {
+  return diasUtilizables(filas, dias).map((d) => ({
+    dia: d.dia,
+    n: d.clasificadasListas,
+    utilizables: d.utilizablesListas,
+    noUtilizables: d.clasificadasListas - d.utilizablesListas,
+    pctUtilizables: d.pctUtilizableListas,
+    pctNoUtilizables: pct(d.clasificadasListas - d.utilizablesListas, d.clasificadasListas),
+  }));
+}
 
 const diaVacio = (dia: string): DiaUtilizable => ({ dia, clasificadas: 0, utilizables: 0, clasificadasListas: 0, utilizablesListas: 0, pctUtilizable: null, pctUtilizableListas: null });
 
@@ -270,6 +386,8 @@ export function resultadoRevisadas(filas: FilaResultado[]): ResultadoRevisadas {
     clasificadas,
     utilizables,
     pctUtilizables: pct(utilizables, clasificadas),
+    noUtilizables: clasificadas - utilizables,
+    pctNoUtilizables: pct(clasificadas - utilizables, clasificadas),
     sinClasificar,
     motivos: MOTIVOS.map((m) => ({ motivo: m, n: porMotivo.get(m) ?? 0, pct: pct(porMotivo.get(m) ?? 0, conMotivo) })),
     conMotivo,
