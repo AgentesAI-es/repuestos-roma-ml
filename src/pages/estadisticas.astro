@@ -251,7 +251,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
     ) : (
       <p class="muted empty">No hay días en el rango seleccionado.</p>
     )}
-    <p class="muted note-in">Debajo de cada día: cantidad de respuestas sin revisión (n). Los días con n chico (menos de 5) varían mucho. Días en hora de Argentina, según el rango elegido; el número dentro de la barra es el % utilizable del día. Las sin clasificar no entran en ningún %.</p>
+    <p class="muted note-in">Debajo de cada día: cantidad de respuestas sin revisión. Los días con pocas (menos de 5) varían mucho. Días en hora de Argentina, según el rango elegido; el número dentro de la barra es el % utilizable del día. Las sin clasificar no entran en ningún %.</p>
   </section>
 
   <section class="card section" aria-label="Respuestas revisadas por día">
@@ -414,7 +414,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
       type: 'bar',
       data: {
         // Dos líneas por día: la fecha y la n.
-        labels: dias.map((d) => [fecha(d.dia), `n ${d.n}`]),
+        labels: dias.map((d) => [fecha(d.dia), String(d.n)]),
         datasets: [
           { label: 'Utilizables', data: dias.map((d) => d.pctUtilizables), backgroundColor: color('--si'), borderSkipped: false },
           { label: 'No utilizables', data: dias.map((d) => d.pctNoUtilizables), backgroundColor: color('--no'), borderSkipped: false },
@@ -434,7 +434,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
             callbacks: {
               title: (items) => {
                 const d = dias[items[0].dataIndex];
-                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.n === 0 ? 'sin datos' : `n = ${d.n}`}`;
+                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.n === 0 ? 'sin datos' : `${d.n} respuestas`}`;
               },
               label: (item) => {
                 const d = dias[item.dataIndex];
