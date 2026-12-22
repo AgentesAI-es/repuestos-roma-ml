@@ -1,0 +1,21 @@
+{
+  "title": "Estadísticas: árbol de cards y gráfico de decisión",
+  "brief": "Rediseño de /estadisticas: cards como árbol (Todas → Pendientes/Revisadas → marca del agente y aprobación) y gráfico 100 % apilado por día para decidir si se habilita la publicación directa.",
+  "feature": "odd/tasks/estadisticas-listo-directo.md",
+  "artboards": [
+    {
+      "file": "01-arbol-de-cards.html",
+      "title": "Árbol de cards + decisión",
+      "tradeoff": "Jerarquía explícita con conectores y % siempre “de qué”; ocupa más alto que las cards planas actuales",
+      "width": 1280,
+      "height": 2000
+    },
+    {
+      "file": "02-arbol-horizontal.html",
+      "title": "Árbol horizontal + decisión",
+      "tradeoff": "Árbol de izquierda a derecha con cada split inline en una barra segmentada: el bloque de cards baja de ~840 px a ~230 px de alto; tipografía y cards más densas",
+      "width": 1280,
+      "height": 1500
+    }
+  ]
+}

@@ -3,11 +3,11 @@ import Layout from '../layouts/Layout.astro';
 import FiltroFecha from '../components/FiltroFecha.astro';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import { pendingRows } from '../lib/agent-responses';
-import { ETIQUETAS_CLASIFICACION, ETIQUETAS_MOTIVO } from '../lib/clasificacion';
+import { ETIQUETAS_CLASIFICACION, ETIQUETAS_MOTIVO, type Clasificacion } from '../lib/clasificacion';
 import {
-  BANDA_MIN,
-  cambiosEnListas,
+  arbolDeCards,
   completarDias,
+  diasDecision,
   diasUtilizables,
   formatDuracion,
   formatPct,
@@ -16,15 +16,16 @@ import {
   pendientesPorDia,
   resultadoRevisadas,
   resumir,
-  resumirMarca,
   veredicto,
+  type DivisionUtilizable,
   type FilaResultado,
+  type NodoArbol,
   type RevisionesDia,
 } from '../lib/estadisticas';
 import { dayToIso, daysAgoDay, formatTotal, rangoDeParametros } from '../lib/format';
 import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
-import { estadisticasDeRevision, filasDeResultado, marcaDelAgente } from '../lib/server/estadisticas';
+import { estadisticasDeRevision, filasDeResultado } from '../lib/server/estadisticas';
 import type { Connection } from '../lib/types';
 
 /**
@@ -33,9 +34,9 @@ import type { Connection } from '../lib/types';
  * así que no incluye lo que se respondió directo en Mercado Libre.
  *
  * Mismo rango Desde/Hasta que la bandeja (default 15 días, "Quitar fechas" = sin
- * filtro), sobre la fecha de revisión. La tarjeta "Pendientes ahora" es lo de ahora, sin
- * rango; la serie gris "Pendientes" del gráfico son esas mismas propuestas, en el día
- * en que se propusieron (`creado_en`) y dentro del rango.
+ * filtro), sobre la fecha de revisión. Las pendientes son las propuestas que siguen
+ * sin revisar y se pusieron (`creado_en`, día AR) dentro del mismo rango: así
+ * Todas = Pendientes + Revisadas cierra.
  */
 const params = Astro.url.searchParams;
 const { from, to } = rangoDeParametros(params);
@@ -47,8 +48,6 @@ let todas = false;
 let dias: RevisionesDia[] = [];
 let tiempoPromedioMs: number | null = null;
 let tiempoMedianoMs: number | null = null;
-let pendientes: number | null = null;
-let marcaCruda = { lista: 0, aRevisar: 0 };
 let filasResultado: FilaResultado[] = [];
 let error: string | null = null;
 const sinBase = !dbConfigurada();
@@ -63,20 +62,16 @@ try {
       desde: from ? new Date(dayToIso(from)!) : undefined,
       hasta: to ? new Date(dayToIso(to, true)!) : undefined,
     };
-    const [stats, marcaDb, filasDb, pends] = await Promise.all([
+    const [stats, filasDb, pends] = await Promise.all([
       estadisticasDeRevision(ids, rangoDb),
-      marcaDelAgente(ids, rangoDb),
       filasDeResultado(ids, rangoDb),
       Promise.all(ids.map((id) => pendingRows(id).catch(() => null))),
     ]);
-    // Una cuenta que falla no tira la card: se suman las que respondieron; si ninguna, "—".
+    // Una cuenta que falla no tira la página: se suman las que respondieron.
     const ok = pends.filter((r) => r !== null);
-    const pend = ok.length > 0 ? ok.reduce((n, r) => n + r.length, 0) : null;
     const propuestas = ok.flatMap((r) => r.map((f) => f.creadoEn));
     dias = completarDias(stats.dias, { desde: from, hasta: to, hoy: daysAgoDay(0) }, pendientesPorDia(propuestas, { desde: from, hasta: to }));
     ({ tiempoPromedioMs, tiempoMedianoMs } = stats);
-    pendientes = pend;
-    marcaCruda = marcaDb;
     filasResultado = filasDb;
   }
 } catch (err) {
@@ -84,15 +79,16 @@ try {
   error = err instanceof Error ? err.message : String(err);
 }
 
-// Solo con datos de verdad: con error, sin base o sin cuenta no hay cards ni gráfico
+// Solo con datos de verdad: con error, sin base o sin cuenta no hay árbol ni gráficos
 // (un 0 o "No hay respuestas" haría pasar una falla por un rango vacío).
 const cargado = !error && !sinBase && connectionId !== undefined;
 const resumen = resumir(dias);
-const marca = resumirMarca(marcaCruda);
-const cambios = cambiosEnListas(filasResultado);
+const totalPendientes = dias.reduce((n, d) => n + d.pendientes, 0);
+const arbol = arbolDeCards(filasResultado, { aprobadas: resumen.aprobadas, editadas: resumen.editadas, pendientes: totalPendientes });
+const nombresDias = dias.map((d) => d.dia);
 // Los mismos días que "Respuestas por día": los dos ejes x coinciden.
-const diasListo = diasUtilizables(filasResultado, dias.map((d) => d.dia));
-const listo = veredicto(diasListo);
+const diasDirecto = diasDecision(filasResultado, nombresDias);
+const listo = veredicto(diasUtilizables(filasResultado, nombresDias));
 const resultado = resultadoRevisadas(filasResultado);
 const fechaCorta = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
 const VEREDICTO = {
@@ -100,33 +96,32 @@ const VEREDICTO = {
   todavia_no: { texto: 'Todavía no', clase: 'todavia' },
   sin_datos: { texto: 'Sin datos suficientes', clase: 'sin-datos' },
 }[listo.estado];
-const totalPendientes = dias.reduce((n, d) => n + d.pendientes, 0);
 const bandejaHref = `/?${new URLSearchParams({ ...(connectionId && !todas ? { connection: String(connectionId) } : {}), from, to })}`;
 const quitarFechasHref = `?${new URLSearchParams({ ...(todas ? { connection: 'todas' } : connectionId ? { connection: String(connectionId) } : {}), from: '' })}`;
 
-const CARDS = [
-  { label: 'Revisadas', valor: formatTotal(resumen.total), title: 'Respuestas del agente aprobadas o editadas en el rango' },
-  { label: 'Aprobadas directo', valor: formatTotal(resumen.aprobadas), detalle: `${formatPct(resumen.pctAprobadas)} de las revisadas`, title: 'Enviadas tal cual las propuso el agente', clase: 'aprobadas' },
-  { label: 'Editadas', valor: formatTotal(resumen.editadas), detalle: `${formatPct(resumen.pctEditadas)} de las revisadas`, title: 'Corregidas por una persona antes de enviarse', clase: 'editadas' },
-  {
-    label: 'El agente mandó a revisar',
-    valor: formatPct(marca.pctARevisar),
-    detalle: marca.conMarca ? `sobre ${formatTotal(marca.conMarca)} con marca` : 'Sin datos todavía',
-    title: 'Las que el agente marcó "A revisar" al proponer. Sobre las revisadas que tienen la marca; no cuenta las anteriores a la marca',
-  },
-  {
-    label: 'El agente aprobó directo',
-    valor: formatPct(marca.pctLista),
-    detalle: cambios.clasificadas ? `De esas, ${formatPct(cambios.pct)} fueron editadas por contenido` : null,
-    title: 'Las que el agente marcó "Lista para publicar" (no las mandó a revisar). Editadas por contenido: complemento o ajuste de contenido (no cuentan forma ni retoque menor), sobre las ya clasificadas',
-  },
-  { label: 'Pendientes ahora', valor: formatTotal(pendientes), title: 'Propuestas del agente esperando revisión (sin rango de fechas)' },
-  {
-    label: 'Tiempo de revisión',
-    valor: formatDuracion(tiempoMedianoMs),
-    detalle: tiempoPromedioMs == null ? null : `promedio ${formatDuracion(tiempoPromedioMs)}`,
-    title: 'Mediana desde que el agente propone hasta que una persona aprueba o edita',
-  },
+interface FilaArbol {
+  id: string;
+  label: string;
+  clase: string;
+  nodo: NodoArbol;
+  /** Cómo se llama el grupo en "% de las N …". */
+  grupo: string;
+  etiqueta?: string;
+  soloUtilizables?: boolean;
+}
+const grupoRevision: FilaArbol[] = [
+  { id: 'no', label: 'No · el agente marcó “Lista”', clase: 'ok direct', nodo: arbol.revision.no, grupo: '“No”', etiqueta: '= lo que enviaría la pub. directa' },
+  { id: 'si', label: 'Sí · el agente la mandó a revisar', clase: 'rev', nodo: arbol.revision.si, grupo: '“Sí”' },
+];
+const grupoAprobacion: FilaArbol[] = [
+  { id: 'aprobadas', label: 'Aprobadas directo', clase: 'apr', nodo: arbol.aprobacion.aprobadas, grupo: 'aprobadas', soloUtilizables: true },
+  { id: 'editadas', label: 'Editadas', clase: 'edi', nodo: arbol.aprobacion.editadas, grupo: 'editadas' },
+];
+const sinClasificarTexto = (d: DivisionUtilizable) => (d.sinClasificar ? `${formatTotal(d.sinClasificar)} sin clasificar (no entran en los %)` : null);
+
+const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaciones: Clasificacion[]; n: number; pct: number | null }[] = [
+  { id: 'u', titulo: 'Utilizables', clase: 'u', clasificaciones: ['aprobada', 'forma', 'retoque_menor'], n: resultado.utilizables, pct: resultado.pctUtilizables },
+  { id: 'nu', titulo: 'No utilizables', clase: 'nu', clasificaciones: ['complemento', 'contenido'], n: resultado.noUtilizables, pct: resultado.pctNoUtilizables },
 ];
 ---
 
@@ -165,17 +160,101 @@ const CARDS = [
 
   {cargado && (
   <>
-  <section class="cards" aria-label="Totales del rango">
-    {CARDS.map((c) => (
-      <div class:list={['card', 'stat', c.clase]} title={c.title}>
-        <span class="stat-label">{c.label}</span>
-        <span class="stat-value">{c.valor}</span>
-        {c.detalle && <span class="stat-detail muted">{c.detalle}</span>}
+  <section class="card section" aria-labelledby="t-arbol">
+    <header>
+      <h2 id="t-arbol">Cómo se reparten las respuestas</h2>
+      <p class="muted">
+        De izquierda a derecha: cada porcentaje dice de qué grupo es (el nivel anterior).
+        <span class="tiempo" title="Mediana desde que el agente propone hasta que una persona aprueba o edita"> · Tiempo de revisión: {formatDuracion(tiempoMedianoMs)}{tiempoPromedioMs != null && ` (promedio ${formatDuracion(tiempoPromedioMs)})`}</span>
+      </p>
+    </header>
+    <div class="htree" id="arbol">
+      <div class="node root"><span class="lbl">Todas · del rango</span><span class="val"><span class="big">{formatTotal(arbol.todas)}</span></span></div>
+      <div class="c1 r1" aria-hidden="true"></div>
+      <div class="c1 r2" aria-hidden="true"></div>
+      <div class="node pend n-pend" title="Propuestas del agente sin revisar, puestas dentro del rango (día AR de la propuesta)"><span class="lbl">Pendientes</span><span class="val"><span class="big">{formatTotal(arbol.pendientes.n)}</span><span class="pct">{formatPct(arbol.pendientes.pct)}</span><span class="of">de Todas</span></span></div>
+      <div class="node rev n-rev" title="Respuestas del agente aprobadas o editadas en el rango"><span class="lbl">Revisadas</span><span class="val"><span class="big">{formatTotal(arbol.revisadas.n)}</span><span class="pct">{formatPct(arbol.revisadas.pct)}</span><span class="of">de Todas</span></span></div>
+      <div class="c2" aria-hidden="true"></div>
+      <p class="def"><b>Utilizable</b> = aprobada sin cambios, con solo ajustes de forma (saludo, cierre, puntuación) o retoques de hasta 3 palabras. Agregar información (complemento) no cuenta.</p>
+
+      <div class="groups">
+        <section class="group" aria-labelledby="g-rev">
+          <h3 id="g-rev">¿Requirió revisión? (marca del agente) <span class="muted">· % sobre las {formatTotal(arbol.revisadas.n)} revisadas</span></h3>
+          {arbol.revision.sinMarca > 0 && <p class="nota muted">{formatTotal(arbol.revision.sinMarca)} sin marca del agente: no están ni en “No” ni en “Sí”.</p>}
+          {grupoRevision.map((r) => (
+            <div class="row">
+              <div class:list={['node', r.clase]}>
+                <span class="lbl">{r.label}</span>
+                <span class="val"><span class="big">{formatTotal(r.nodo.n)}</span><span class="pct">{formatPct(r.nodo.pct)}</span><span class="of">de Revisadas</span></span>
+                {r.etiqueta && <span class="tag">{r.etiqueta}</span>}
+              </div>
+              <span class="link" aria-hidden="true"></span>
+              <div class="split">
+                <div class="bar" aria-hidden="true"><i class="a" style={`width:${r.nodo.division.pctUtilizables ?? 0}%`}></i><i class="b" style={`width:${r.nodo.division.pctNoUtilizables ?? 0}%`}></i></div>
+                <div class="legs">
+                  <span class="u">utilizables <b>{formatTotal(r.nodo.division.utilizables)}</b> · {formatPct(r.nodo.division.pctUtilizables)}</span>
+                  <span class="nu">no utilizables <b>{formatTotal(r.nodo.division.noUtilizables)}</b> · {formatPct(r.nodo.division.pctNoUtilizables)}</span>
+                </div>
+                <span class="src">% de las {formatTotal(r.nodo.division.clasificadas)} {r.grupo} clasificadas</span>
+                {sinClasificarTexto(r.nodo.division) && <span class="src">{sinClasificarTexto(r.nodo.division)}</span>}
+              </div>
+            </div>
+          ))}
+        </section>
+
+        <section class="group" aria-labelledby="g-apr">
+          <h3 id="g-apr">Aprobación <span class="muted">· % sobre las {formatTotal(arbol.revisadas.n)} revisadas</span></h3>
+          {grupoAprobacion.map((r) => (
+            <div class="row">
+              <div class:list={['node', r.clase]}>
+                <span class="lbl">{r.label}</span>
+                <span class="val"><span class="big">{formatTotal(r.nodo.n)}</span><span class="pct">{formatPct(r.nodo.pct)}</span><span class="of">de Revisadas</span></span>
+              </div>
+              <span class:list={['link', r.soloUtilizables && 'none']} aria-hidden="true"></span>
+              <div class="split">
+                <div class="bar" aria-hidden="true"><i class="a" style={`width:${r.nodo.division.pctUtilizables ?? 0}%`}></i><i class="b" style={`width:${r.nodo.division.pctNoUtilizables ?? 0}%`}></i></div>
+                <div class="legs">
+                  <span class="u">utilizables <b>{formatTotal(r.nodo.division.utilizables)}</b> · {formatPct(r.nodo.division.pctUtilizables)}</span>
+                  {!r.soloUtilizables && <span class="nu">no utilizables <b>{formatTotal(r.nodo.division.noUtilizables)}</b> · {formatPct(r.nodo.division.pctNoUtilizables)}</span>}
+                </div>
+                <span class="src">% de {r.soloUtilizables ? `las ${formatTotal(r.nodo.division.total)}` : `las ${formatTotal(r.nodo.division.clasificadas)}`} {r.grupo}{!r.soloUtilizables && ' clasificadas'}</span>
+                {sinClasificarTexto(r.nodo.division) && <span class="src">{sinClasificarTexto(r.nodo.division)}</span>}
+              </div>
+            </div>
+          ))}
+        </section>
       </div>
-    ))}
+    </div>
   </section>
 
-  <section class="card chart" aria-label="Respuestas revisadas por día">
+  <section class="card section" aria-labelledby="t-decision">
+    <header>
+      <h2 id="t-decision">¿Puede publicar directo?</h2>
+      <p class="muted">Solo cuentan las respuestas con revisión = “No” (las que el agente marcó listas): es lo que saldría publicado sin pasar por un asesor. Meta: {META} % utilizables, con al menos {MIN_MUESTRA} respuestas en el rango.</p>
+    </header>
+    <p class="veredicto" data-estado={listo.estado}>
+      <span class:list={['badge', VEREDICTO.clase]}>{VEREDICTO.texto}</span>
+      {listo.desde && listo.hasta ? (
+        <span>
+          <b>Del {fechaCorta(listo.desde)} al {fechaCorta(listo.hasta)}: {formatPct(listo.pct)} utilizables</b> entre {formatTotal(listo.n)} sin revisión
+          {listo.estado === 'todavia_no' && <> · faltan {formatPct(listo.brecha)} para la meta</>}
+          {listo.estado === 'sin_datos' && <> · hacen falta al menos {MIN_MUESTRA}</>}
+        </span>
+      ) : (
+        <span>No hay días en el rango seleccionado.</span>
+      )}
+    </p>
+    {diasDirecto.length > 0 ? (
+      <div class="chart-box">
+        <canvas id="decision" data-dias={JSON.stringify(diasDirecto)} data-meta={META} role="img" aria-label={`Utilizables y no utilizables por día entre las respuestas sin revisión, con la meta de ${META} %`}></canvas>
+      </div>
+    ) : (
+      <p class="muted empty">No hay días en el rango seleccionado.</p>
+    )}
+    <p class="muted note-in">Fila «Respuestas»: cantidad de respuestas sin revisión de cada día. Los días con pocas (menos de 5) varían mucho. Días en hora de Argentina, según el rango elegido; el número dentro de la barra es el % utilizable del día. Las sin clasificar no entran en ningún %.</p>
+  </section>
+
+  <section class="card section" aria-label="Respuestas revisadas por día">
     <h2>Respuestas por día</h2>
     {resumen.total > 0 || totalPendientes > 0 ? (
       <div class="chart-box">
@@ -186,56 +265,32 @@ const CARDS = [
     )}
   </section>
 
-  <section class="card chart" aria-label="¿Listo para publicación directa?">
-    <h2>¿Listo para publicación directa?</h2>
-    <p class="regla muted">Meta: {META} % de las respuestas marcadas listas utilizables (sin cambios de contenido), con al menos {MIN_MUESTRA} en el rango.</p>
-    <p class="veredicto" data-estado={listo.estado}>
-      <span class:list={['badge', VEREDICTO.clase]}>{VEREDICTO.texto}</span>
-      {listo.desde && listo.hasta ? (
-        <span>
-          Del {fechaCorta(listo.desde)} al {fechaCorta(listo.hasta)}: {formatPct(listo.pct)} utilizables entre {formatTotal(listo.n)} marcadas listas
-          {listo.estado === 'todavia_no' && <> · faltan {formatPct(listo.brecha)} para la meta</>}
-          {listo.estado === 'sin_datos' && <> · hacen falta al menos {MIN_MUESTRA}</>}
-        </span>
-      ) : (
-        <span>No hay días en el rango seleccionado.</span>
-      )}
-    </p>
-    {resultado.clasificadas > 0 ? (
-      <div class="chart-box">
-        <canvas id="listo-directo" data-dias={JSON.stringify(diasListo)} data-meta={META} data-banda-min={BANDA_MIN} role="img" aria-label={`Utilizables por día, con la banda objetivo de ${BANDA_MIN} a ${META} %`}></canvas>
-      </div>
-    ) : (
-      <p class="muted empty">Todavía no hay respuestas clasificadas.</p>
-    )}
-    <p class="muted note-in">Cada línea es el % de respuestas utilizables por día del rango seleccionado (hora de Argentina). Utilizable = aprobada sin cambios, solo forma o retoque menor; el complemento no cuenta.</p>
-    <ul class="muted note-in leyenda">
-      <li><strong>Utilizables (según agente)</strong> (verde): solo las que el agente marcó «Lista para publicar». Es la que decide la meta.</li>
-      <li><strong>Utilizables (todas)</strong> (amarilla): todas las revisadas, también las que el agente mandó a revisar. Solo referencia; no cuenta para la meta.</li>
-    </ul>
-    <p class="muted note-in">Lunes a domingo, hora de Argentina, sobre las revisadas ya clasificadas: las sin clasificar no entran en ningún %. Banda sombreada: {BANDA_MIN}–{META} %.</p>
-  </section>
-
   <div class="tablas">
-    <section class="card chart" aria-label="Resultado de las revisadas">
+    <section class="card section" aria-label="Resultado de las revisadas">
       <h2>Resultado de las revisadas</h2>
       {resultado.clasificadas > 0 ? (
-        <table class="tabla">
+        <table class="tabla agrupada">
           <thead><tr><th>Categoría</th><th class="num">Respuestas</th><th class="num">% de clasificadas</th></tr></thead>
-          <tbody>
-            {resultado.categorias.map((c) => (
-              <tr><td>{ETIQUETAS_CLASIFICACION[c.clasificacion]}</td><td class="num">{formatTotal(c.n)}</td><td class="num">{formatPct(c.pct)}</td></tr>
-            ))}
-            <tr class="total"><td>Utilizables</td><td class="num">{formatTotal(resultado.utilizables)}</td><td class="num">{formatPct(resultado.pctUtilizables)}</td></tr>
-          </tbody>
-          <tfoot><tr><td>Sin clasificar</td><td class="num">{formatTotal(resultado.sinClasificar)}</td><td class="num">no entran en los %</td></tr></tfoot>
+          {GRUPOS_RESULTADO.map((g) => (
+            <tbody class:list={['g', g.clase]}>
+              <tr class="grupo"><td>{g.titulo}</td><td class="num">{formatTotal(g.n)}</td><td class="num">{formatPct(g.pct)}</td></tr>
+              {g.clasificaciones.map((cl) => {
+                const c = resultado.categorias.find((x) => x.clasificacion === cl)!;
+                return <tr class="sub"><td>{ETIQUETAS_CLASIFICACION[cl]}</td><td class="num">{formatTotal(c.n)}</td><td class="num">{formatPct(c.pct)}</td></tr>;
+              })}
+            </tbody>
+          ))}
+          <tfoot>
+            <tr class="total"><td>Clasificadas</td><td class="num">{formatTotal(resultado.clasificadas)}</td><td class="num">{formatPct(100)}</td></tr>
+            <tr><td>Sin clasificar</td><td class="num">{formatTotal(resultado.sinClasificar)}</td><td class="num">no entran en los %</td></tr>
+          </tfoot>
         </table>
       ) : (
         <p class="muted empty">Todavía no hay respuestas clasificadas.{resultado.sinClasificar > 0 && ` (${formatTotal(resultado.sinClasificar)} sin clasificar)`}</p>
       )}
     </section>
 
-    <section class="card chart" aria-label="Motivos de los ajustes">
+    <section class="card section" aria-label="Motivos de los ajustes">
       <h2>Motivos de los ajustes</h2>
       {resultado.conMotivo > 0 ? (
         <table class="tabla">
@@ -254,15 +309,15 @@ const CARDS = [
   </>
   )}
   <p class="muted note">
-    Cuenta las respuestas que propuso el agente y revisó una persona en el panel, por día de revisión (hora de Argentina). Las pendientes (gris) van en el día en que el agente las propuso y no incluyen las que ya se respondieron en Mercado Libre. Lo que se responde directo en Mercado Libre no aparece.
+    Cuenta las respuestas que propuso el agente y revisó una persona en el panel, por día de revisión (hora de Argentina). Las pendientes (gris) van en el día en que el agente las propuso, dentro del rango, y no incluyen las que ya se respondieron en Mercado Libre. Lo que se responde directo en Mercado Libre no aparece.
   </p>
 </Layout>
 
 <script>
-  import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, LineController, LineElement, PointElement, Tooltip } from 'chart.js';
-  import type { DiaUtilizable, RevisionesDia } from '../lib/estadisticas';
+  import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, Tooltip } from 'chart.js';
+  import type { DiaDecision, RevisionesDia } from '../lib/estadisticas';
 
-  Chart.register(BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, Legend);
+  Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
   document.querySelectorAll<HTMLSelectElement | HTMLInputElement>('form.controls select').forEach((el) =>
     el.addEventListener('change', () => el.form?.requestSubmit()),
@@ -310,44 +365,83 @@ const CARDS = [
     });
   }
 
-  // ¿Listo para publicación directa?: % utilizable por día, con la banda 85–90 % y la meta.
-  const listoCanvas = document.querySelector<HTMLCanvasElement>('#listo-directo');
-  if (listoCanvas) {
-    const diasListo = JSON.parse(listoCanvas.dataset.dias ?? '[]') as DiaUtilizable[];
-    const meta = Number(listoCanvas.dataset.meta);
-    const bandaMin = Number(listoCanvas.dataset.bandaMin);
+  // ¿Puede publicar directo?: barras 100 % por día (utilizables vs no utilizables), solo revisión = No.
+  const decisionCanvas = document.querySelector<HTMLCanvasElement>('#decision');
+  if (decisionCanvas) {
+    const dias = JSON.parse(decisionCanvas.dataset.dias ?? '[]') as DiaDecision[];
+    const meta = Number(decisionCanvas.dataset.meta);
     const pct = (v: number) => `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 }).format(v)} %`;
-    // Sin dependencias nuevas: un plugin chico dibuja la banda y la línea punteada de la meta.
-    const metaPlugin = {
-      id: 'metaListo',
-      beforeDatasetsDraw(chart: Chart) {
+    // Un plugin chico dibuja la meta punteada, el % utilizable dentro de cada barra y "sin datos" en los días vacíos.
+    const decisionPlugin = {
+      id: 'decisionDirecto',
+      afterDatasetsDraw(chart: Chart) {
         const { ctx, chartArea, scales } = chart;
         const y = scales.y;
-        if (!y || !chartArea) return;
+        const x = scales.x;
+        if (!y || !x || !chartArea) return;
         ctx.save();
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.15)';
-        ctx.fillRect(chartArea.left, y.getPixelForValue(meta), chartArea.right - chartArea.left, y.getPixelForValue(bandaMin) - y.getPixelForValue(meta));
+        ctx.textAlign = 'center';
+        ctx.font = '600 11px sans-serif';
+        const verde = chart.getDatasetMeta(0);
+        dias.forEach((d, i) => {
+          if (d.n === 0) {
+            ctx.fillStyle = color('--text-faint');
+            ctx.font = '10px sans-serif';
+            ctx.fillText('sin datos', x.getPixelForValue(i), (chartArea.top + chartArea.bottom) / 2);
+            ctx.font = '600 11px sans-serif';
+          } else if (d.pctUtilizables != null && d.pctUtilizables >= 8) {
+            const bar = verde.data[i];
+            ctx.fillStyle = '#04201b';
+            ctx.fillText(`${Math.round(d.pctUtilizables)}`, bar.x, y.getPixelForValue(0) - 4);
+          }
+        });
+        const yMeta = y.getPixelForValue(meta);
         ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = color('--si');
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = color('--revision');
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(chartArea.left, y.getPixelForValue(meta));
-        ctx.lineTo(chartArea.right, y.getPixelForValue(meta));
+        ctx.moveTo(chartArea.left, yMeta);
+        ctx.lineTo(chartArea.right, yMeta);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = color('--si');
+        ctx.fillStyle = color('--revision');
         ctx.textAlign = 'right';
-        ctx.fillText(`Meta ${meta} %`, chartArea.right - 4, y.getPixelForValue(meta) - 4);
+        ctx.fillText(`Meta ${meta} %`, chartArea.right - 4, yMeta - 5);
+        ctx.restore();
+      },
+      // Rótulos de las dos filas del eje x ("Respuestas" arriba, "Día" abajo), alineados con las líneas que dibuja Chart.js.
+      afterDraw(chart: Chart) {
+        const x = chart.scales.x;
+        const item = x?.getLabelItems()[0];
+        if (!item || !chart.chartArea) return;
+        const { ctx, chartArea } = chart;
+        const [, y] = item.options.translation as [number, number];
+        const alto = Number(item.font.lineHeight);
+        ctx.save();
+        ctx.font = item.font.string;
+        ctx.fillStyle = color("--text-muted");
+        ctx.textAlign = "right";
+        ctx.textBaseline = item.options.textBaseline as CanvasTextBaseline;
+        const y0 = y + Number((item.options as { textOffset?: number }).textOffset ?? alto / 2);
+        ["Respuestas", "Día"].forEach((t, i) => ctx.fillText(t, chartArea.left - 8, y0 + i * alto));
+        // Separador entre la fila de respuestas y la de días.
+        ctx.strokeStyle = color("--border");
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(chart.scales.y.left, Math.round(y0 + alto / 2) + 0.5);
+        ctx.lineTo(chartArea.right, Math.round(y0 + alto / 2) + 0.5);
+        ctx.stroke();
         ctx.restore();
       },
     };
-    new Chart(listoCanvas, {
-      type: 'line',
+    new Chart(decisionCanvas, {
+      type: 'bar',
       data: {
-        labels: diasListo.map((d) => fecha(d.dia)),
+        // Dos líneas por día: la cantidad y la fecha (rotuladas por el plugin).
+        labels: dias.map((d) => [String(d.n), fecha(d.dia)]),
         datasets: [
-          { label: 'Utilizables (según agente)', data: diasListo.map((d) => d.pctUtilizableListas), borderColor: color('--si'), backgroundColor: color('--si'), tension: 0.2, spanGaps: false },
-          { label: 'Utilizables (todas)', data: diasListo.map((d) => d.pctUtilizable), borderColor: color('--revision'), backgroundColor: color('--revision'), tension: 0.2, spanGaps: false },
+          { label: 'Utilizables', data: dias.map((d) => d.pctUtilizables), backgroundColor: color('--si'), borderSkipped: false },
+          { label: 'No utilizables', data: dias.map((d) => d.pctNoUtilizables), backgroundColor: color('--no'), borderSkipped: false },
         ],
       },
       options: {
@@ -355,25 +449,28 @@ const CARDS = [
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         scales: {
-          x: { grid: { display: false } },
-          y: { min: 0, max: 100, ticks: { callback: (v) => `${v} %` } },
+          x: { stacked: true, grid: { display: false }, border: { display: true, color: color('--text-muted') }, ticks: { font: { lineHeight: 2 } } },
+          y: { stacked: true, min: 0, max: 100, afterFit: (scale) => { scale.width = Math.max(scale.width, 90); }, ticks: { callback: (v) => `${v} %` } },
         },
         plugins: {
           legend: { position: 'bottom' },
           tooltip: {
             callbacks: {
-              title: (items) => `${fecha(diasListo[items[0].dataIndex].dia)}/${diasListo[items[0].dataIndex].dia.slice(0, 4)}`,
+              title: (items) => {
+                const d = dias[items[0].dataIndex];
+                return `${fecha(d.dia)}/${d.dia.slice(0, 4)} · ${d.n === 0 ? 'sin datos' : `${d.n} respuestas`}`;
+              },
               label: (item) => {
-                const d = diasListo[item.dataIndex];
-                const n = item.datasetIndex === 0 ? d.clasificadasListas : d.clasificadas;
-                const v = item.parsed.y;
-                return `${item.dataset.label}: ${v == null ? 'sin datos' : pct(v)} utilizables (n = ${n})`;
+                const d = dias[item.dataIndex];
+                if (d.n === 0) return '';
+                const [v, n] = item.datasetIndex === 0 ? [d.pctUtilizables, d.utilizables] : [d.pctNoUtilizables, d.noUtilizables];
+                return `${item.dataset.label}: ${v == null ? '—' : pct(v)} (${n})`;
               },
             },
           },
         },
       },
-      plugins: [metaPlugin],
+      plugins: [decisionPlugin],
     });
   }
 </script>
@@ -381,38 +478,118 @@ const CARDS = [
 <style>
   .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 12px; }
   h1 { font-size: 20px; font-weight: 600; margin: 0; }
-  h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  h3 { font-size: 13px; font-weight: 600; margin: 0; }
   .alert { margin-bottom: 12px; }
 
   .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
   .controls label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
 
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .stat { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; }
-  .stat-label { font-size: 13px; color: var(--text-muted); }
-  .stat-value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .stat-detail { font-size: 12px; }
-  .stat.aprobadas .stat-value { color: var(--si); }
-  .stat.editadas .stat-value { color: var(--revision); }
-
-  .chart { padding: 16px; }
+  .section { padding: 16px; margin-bottom: 16px; }
+  .section > header { margin-bottom: 12px; }
+  .section > header p { margin: 0; font-size: 12px; }
   .chart-box { position: relative; height: 340px; }
   .empty { margin: 24px 0; text-align: center; }
   .note { font-size: 12px; margin: 10px 0 24px; }
-  .chart { margin-bottom: 16px; }
-  .regla { font-size: 13px; margin: 0 0 8px; }
-  .veredicto { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; font-size: 14px; }
-  .badge { padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; color: #fff; }
-  .badge.listo { background: var(--si); }
-  .badge.todavia { background: var(--revision); }
-  .badge.sin-datos { background: var(--sin); }
   .note-in { font-size: 12px; margin: 10px 0 0; }
-  .leyenda { padding-left: 18px; }
-  .leyenda li + li { margin-top: 4px; }
-  .tablas { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
-  .tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+
+  /* ---------- Árbol horizontal ---------- */
+  .node { display: flex; flex-direction: column; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); border-left-width: 4px; min-width: 0; }
+  .node .lbl { font-size: 12px; line-height: 1.3; color: var(--text-muted); }
+  .node .val { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+  .node .big { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .node .pct { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .node .of { font-size: 11px; color: var(--text-muted); }
+  .node.root { border-left-color: var(--brand); }
+  .node.pend { border-left-color: var(--sin); }
+  .node.rev { border-left-color: var(--brand); }
+  .node.ok { border-left-color: var(--si); }
+  .node.ok .big, .node.ok .pct { color: var(--si); }
+  .node.apr { border-left-color: var(--si); }
+  .node.apr .big { color: var(--si); }
+  .node.edi { border-left-color: var(--revision); }
+  .node.edi .big { color: var(--revision); }
+  .node.direct { background: var(--si-bg); border-color: var(--si); }
+  .tag { display: inline-block; margin-top: 2px; padding: 0 7px; border-radius: 999px; background: var(--si); color: #04201b; font-size: 10.5px; font-weight: 600; width: fit-content; line-height: 1.5; white-space: nowrap; }
+  .htree { --l: 2px solid var(--border); display: grid; grid-template-columns: 128px 20px 176px 20px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; }
+  .htree .root { grid-column: 1; grid-row: 1 / 3; align-self: center; }
+  .htree .c1 { grid-column: 2; position: relative; align-self: stretch; }
+  .htree .c1.r1 { grid-row: 1; }
+  .htree .c1.r2 { grid-row: 2; margin-top: 8px; }
+  .htree .c1::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: var(--l); }
+  .htree .c1.r1::after { content: ""; position: absolute; left: 0; top: 50%; bottom: 0; border-left: var(--l); }
+  .htree .c1.r2::after { content: ""; position: absolute; left: 0; top: 0; bottom: 50%; border-left: var(--l); }
+  .htree .n-pend { grid-column: 3; grid-row: 1; }
+  .htree .n-rev { grid-column: 3; grid-row: 2; margin-top: 8px; }
+  .htree .c2 { grid-column: 4; grid-row: 2; border-top: var(--l); margin-top: 8px; }
+  .htree .def { grid-column: 5; grid-row: 1; margin: 0; align-self: center; }
+  .htree .groups { grid-column: 5; grid-row: 2; margin-top: 8px; }
+  .groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+  .group { border: 1px dashed var(--border); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+  .group > h3 { font-size: 12px; line-height: 1.3; margin: 0 0 4px; }
+  .group > h3 span { font-weight: 400; }
+  .group .nota { margin: 0 0 4px; font-size: 11px; }
+  .row { display: grid; grid-template-columns: minmax(0, 1.25fr) 14px minmax(0, 1fr); align-items: center; margin-top: 4px; }
+  .row > .link { border-top: var(--l); height: 0; }
+  .row > .link.none { border: 0; }
+  .split { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .split .legs { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .split .u { color: var(--si); }
+  .split .nu { color: var(--no); }
+  .split b { font-weight: 600; }
+  .split .src { color: var(--text-muted); }
+  .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--sin-bg); }
+  .bar i { display: block; height: 100%; }
+  .bar .a { background: var(--si); }
+  .bar .b { background: var(--no); }
+  .def { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--sin-bg); font-size: 12px; line-height: 1.35; color: var(--text-muted); }
+  .def b { color: var(--text); }
+
+  /* ---------- Decisión ---------- */
+  .veredicto { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 14px; font-size: 14px; }
+  .badge { padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 13px; color: #fff; }
+  .badge.listo { background: var(--si); color: #04201b; }
+  .badge.todavia { background: var(--revision); color: #2a1d00; }
+  .badge.sin-datos { background: var(--sin); color: #1a1b1e; }
+
+  /* ---------- Tablas ---------- */
+  .tablas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; }
+  .tabla { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
   .tabla th, .tabla td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  .tabla th { color: var(--text-muted); font-weight: 500; }
   .tabla .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tabla tr.total td { font-weight: 600; }
   .tabla tfoot td { color: var(--text-muted); border-bottom: 0; }
+  .tabla tfoot tr.total td { color: var(--text); }
+  .tabla.agrupada { border-collapse: separate; border-spacing: 0 8px; }
+  .tabla.agrupada tr.grupo td { font-weight: 600; }
+  .tabla.agrupada tbody.g td { border-bottom: 0; border-top: 0; border-color: var(--c); }
+  .tabla.agrupada tbody.g tr:first-child td { border-top: 1px solid var(--c); }
+  .tabla.agrupada tbody.g tr:last-child td { border-bottom: 1px solid var(--c); }
+  .tabla.agrupada tbody.g tr td:first-child { border-left: 1px solid var(--c); }
+  .tabla.agrupada tbody.g tr td:last-child { border-right: 1px solid var(--c); }
+  .tabla.agrupada tbody.g tr:first-child td:first-child { border-top-left-radius: 6px; }
+  .tabla.agrupada tbody.g tr:first-child td:last-child { border-top-right-radius: 6px; }
+  .tabla.agrupada tbody.g tr:last-child td:first-child { border-bottom-left-radius: 6px; }
+  .tabla.agrupada tbody.g tr:last-child td:last-child { border-bottom-right-radius: 6px; }
+  .tabla.agrupada tbody.u { --c: var(--si); }
+  .tabla.agrupada tbody.nu { --c: var(--no); }
+  .tabla.agrupada tbody.u tr.grupo td { color: var(--si); }
+  .tabla.agrupada tbody.nu tr.grupo td { color: var(--no); }
+  .tabla.agrupada tr.sub td:first-child { padding-left: 24px; color: var(--text-muted); }
+
+  @media (max-width: 1000px) {
+    .groups { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 600px) {
+    .section { padding: 12px; }
+    .htree { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+    .htree .c1, .htree .c2 { display: none; }
+    .htree .root { align-self: stretch; }
+    .htree .n-rev, .htree .groups { margin-top: 0; }
+    .row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .row > .link { display: none; }
+    .head { flex-wrap: wrap; }
+    .chart-box { height: 280px; }
+  }
 </style>

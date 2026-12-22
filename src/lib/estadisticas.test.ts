@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Clasificacion, Motivo } from './clasificacion';
-import { BANDA_MIN, cambiosEnListas, completarDias, diasUtilizables, formatDuracion, formatPct, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, veredicto, type FilaResultado } from './estadisticas';
+import { arbolDeCards, BANDA_MIN, completarDias, diasDecision, diasUtilizables, formatDuracion, formatPct, META, MIN_MUESTRA, pendientesPorDia, resultadoRevisadas, resumir, resumirMarca, veredicto, type FilaResultado } from './estadisticas';
 
 const rev = (d: string, aprobadas = 0, editadas = 0) => ({ dia: d, aprobadas, editadas });
 const dia = (d: string, aprobadas = 0, editadas = 0, pendientes = 0) => ({ dia: d, aprobadas, editadas, pendientes });
@@ -229,26 +229,99 @@ describe('veredicto', () => {
   });
 });
 
-describe('cambiosEnListas', () => {
-  const fila = (clasificacion: FilaResultado['clasificacion'], revisionPedida: boolean | null, n: number): FilaResultado => ({ dia: '2026-03-02', clasificacion, motivo: null, revisionPedida, n });
+describe('arbolDeCards', () => {
+  // 10 revisadas: 4 aprobadas + 6 editadas. Marca: 6 "No" (false), 3 "Sí" (true), 1 sin marca (+ 1 sin clasificar sin marca).
+  const filas = [
+    f('2026-03-02', 'aprobada', 4, false),
+    f('2026-03-02', 'forma', 1, false),
+    f('2026-03-02', 'contenido', 2, true),
+    f('2026-03-02', 'retoque_menor', 1, true),
+    f('2026-03-03', 'complemento', 1, false),
+    f('2026-03-03', null, 1, null),
+  ];
+  const t = arbolDeCards(filas, { aprobadas: 4, editadas: 6, pendientes: 5 });
 
-  test('de las marcadas listas y clasificadas, cuántas tuvieron cambio de contenido (complemento o contenido)', () => {
-    const r = cambiosEnListas([
-      fila('aprobada', false, 5),
-      fila('forma', false, 1),
-      fila('retoque_menor', false, 2),
-      fila('complemento', false, 3),
-      fila('contenido', false, 9),
-      { ...fila('contenido', false, 1), dia: '2026-03-09' }, // otro día: también cuenta
-      fila(null, false, 7), // sin clasificar: no entra
-      fila('contenido', true, 50), // a revisar: no entra
-      fila('contenido', null, 50), // sin marca: no entra
-    ]);
-    expect(r).toEqual({ clasificadas: 21, conCambio: 13, pct: (13 / 21) * 100 });
+  test('Todas = Pendientes + Revisadas, cada % sobre Todas', () => {
+    expect(t.todas).toBe(15);
+    expect(t.pendientes).toEqual({ n: 5, pct: (5 / 15) * 100 });
+    expect(t.revisadas).toEqual({ n: 10, pct: (10 / 15) * 100 });
   });
 
-  test('sin listas clasificadas: el % no existe (null)', () => {
-    expect(cambiosEnListas([fila(null, false, 3), fila('contenido', true, 2)])).toEqual({ clasificadas: 0, conCambio: 0, pct: null });
+  test('No + Sí + sin marca = Revisadas; % de las Revisadas', () => {
+    const { no, si, sinMarca } = t.revision;
+    expect([no.n, si.n, sinMarca]).toEqual([6, 3, 1]);
+    expect(no.n + si.n + sinMarca).toBe(t.revisadas.n);
+    expect(no.pct).toBeCloseTo(60);
+    expect(si.pct).toBeCloseTo(30);
+  });
+
+  test('cada nodo de marca se divide en utilizables / no utilizables sobre sus clasificadas', () => {
+    const { no, si } = t.revision;
+    expect(no.division).toMatchObject({ total: 6, clasificadas: 6, sinClasificar: 0, utilizables: 5, noUtilizables: 1 });
+    expect(no.division.pctUtilizables).toBeCloseTo((5 / 6) * 100);
+    expect(no.division.pctNoUtilizables).toBeCloseTo((1 / 6) * 100);
+    expect(si.division).toMatchObject({ total: 3, clasificadas: 3, utilizables: 1, noUtilizables: 2 });
+    expect(si.division.pctUtilizables! + si.division.pctNoUtilizables!).toBeCloseTo(100);
+  });
+
+  test('Aprobadas + Editadas = Revisadas; Editadas se divide solo entre las clasificadas', () => {
+    const { aprobadas, editadas } = t.aprobacion;
+    expect(aprobadas.n + editadas.n).toBe(10);
+    expect(aprobadas.pct).toBeCloseTo(40);
+    expect(editadas.pct).toBeCloseTo(60);
+    expect(aprobadas.division).toMatchObject({ total: 4, utilizables: 4, noUtilizables: 0, pctUtilizables: 100, pctNoUtilizables: 0 });
+    // editadas: forma 1 + retoque 1 utilizables; complemento 1 + contenido 3 no; 1 sin clasificar
+    expect(editadas.division).toMatchObject({ total: 6, clasificadas: 5, sinClasificar: 1, utilizables: 2, noUtilizables: 3 });
+    expect(editadas.division.pctUtilizables).toBeCloseTo(40);
+  });
+
+  test('filas sin clasificar: total = clasificadas + sin clasificar y no entran en los %', () => {
+    const d = arbolDeCards([f('2026-03-02', null, 4, true), f('2026-03-02', 'aprobada', 2, true)], { aprobadas: 2, editadas: 4, pendientes: 0 }).revision.si.division;
+    expect(d).toMatchObject({ total: 6, clasificadas: 2, sinClasificar: 4, utilizables: 2, pctUtilizables: 100 });
+  });
+
+  test('denominadores en 0: los % son null (no 0 ni NaN)', () => {
+    const v = arbolDeCards([], { aprobadas: 0, editadas: 0, pendientes: 0 });
+    expect(v.todas).toBe(0);
+    expect(v.pendientes.pct).toBeNull();
+    expect(v.revisadas.pct).toBeNull();
+    expect(v.revision.no).toMatchObject({ n: 0, pct: null });
+    expect(v.revision.no.division).toMatchObject({ total: 0, pctUtilizables: null, pctNoUtilizables: null });
+    expect(v.aprobacion.aprobadas.division.pctUtilizables).toBeNull();
+    expect(v.aprobacion.editadas.division.pctNoUtilizables).toBeNull();
+  });
+
+  test('solo pendientes: Revisadas 0 (0 % de Todas), sus % internos null', () => {
+    const v = arbolDeCards([], { aprobadas: 0, editadas: 0, pendientes: 3 });
+    expect(v.pendientes).toEqual({ n: 3, pct: 100 });
+    expect(v.revisadas).toEqual({ n: 0, pct: 0 });
+    expect(v.revision.si.pct).toBeNull();
+  });
+});
+
+describe('diasDecision', () => {
+  const dias = ['2026-03-02', '2026-03-03', '2026-03-04'];
+
+  test('solo revisión = No (false) clasificadas: n, utilizables, no utilizables y % por día', () => {
+    const [d] = diasDecision(
+      [f('2026-03-02', 'aprobada', 3, false), f('2026-03-02', 'contenido', 1, false), f('2026-03-02', 'aprobada', 9, true), f('2026-03-02', 'aprobada', 9, null), f('2026-03-02', null, 5, false)],
+      dias,
+    );
+    expect(d).toMatchObject({ dia: '2026-03-02', n: 4, utilizables: 3, noUtilizables: 1, pctUtilizables: 75, pctNoUtilizables: 25 });
+  });
+
+  test('un elemento por día dado, en orden; los días sin datos tienen n 0 y % null', () => {
+    const r = diasDecision([f('2026-03-04', 'forma', 2, false)], dias);
+    expect(r.map((d) => [d.dia, d.n, d.pctUtilizables, d.pctNoUtilizables])).toEqual([
+      ['2026-03-02', 0, null, null],
+      ['2026-03-03', 0, null, null],
+      ['2026-03-04', 2, 100, 0],
+    ]);
+  });
+
+  test('los % de cada día suman 100', () => {
+    const [d] = diasDecision([f('2026-03-02', 'aprobada', 1, false), f('2026-03-02', 'complemento', 2, false)], dias);
+    expect(d!.pctUtilizables! + d!.pctNoUtilizables!).toBeCloseTo(100);
   });
 });
 
@@ -263,6 +336,8 @@ describe('resultadoRevisadas', () => {
     expect(r.clasificadas).toBe(11);
     expect(r.utilizables).toBe(6);
     expect(r.pctUtilizables).toBeCloseTo((6 / 11) * 100);
+    expect(r.noUtilizables).toBe(5);
+    expect(r.pctNoUtilizables).toBeCloseTo((5 / 11) * 100);
     expect(r.categorias[0]!.pct).toBeCloseTo((4 / 11) * 100);
     expect(r.sinClasificar).toBe(7);
     expect(r.conMotivo).toBe(5);
@@ -272,7 +347,7 @@ describe('resultadoRevisadas', () => {
   });
   test('sin filas: ceros y % null', () => {
     const r = resultadoRevisadas([]);
-    expect(r).toMatchObject({ clasificadas: 0, utilizables: 0, pctUtilizables: null, sinClasificar: 0, conMotivo: 0 });
+    expect(r).toMatchObject({ clasificadas: 0, utilizables: 0, noUtilizables: 0, pctUtilizables: null, pctNoUtilizables: null, sinClasificar: 0, conMotivo: 0 });
     expect(r.categorias.every((c) => c.n === 0 && c.pct === null)).toBe(true);
     expect(r.motivos.every((m) => m.n === 0 && m.pct === null)).toBe(true);
   });
