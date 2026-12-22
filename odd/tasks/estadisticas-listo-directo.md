@@ -37,7 +37,7 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **T9** — S11 — inline — content-change % among agent-marked listas in the mark card — Risk: none — commit: pending
 - **T10** — S12, S13 — worker (context backstop) — readiness chart per day of the selected range, verdict over the range, line names — Risk: none — commit: df2e533 ✅
 - **T11** — S14-S17 — worker + inline — mockup design/estadisticas-arbol/02-arbol-horizontal.html (approved) — Risk: none — commit: see L30 ✅
-- **T12** — S14-S17 — worker (context backstop) — implement artboard 02 in /estadisticas — Risk: none — commit: pending
+- **T12** — S14-S17 — worker (context backstop) — implement artboard 02 in /estadisticas — Risk: none — commit: 1dd670d ✅
 
 ## Log
 
@@ -119,3 +119,4 @@ Editadas -> 31 (47%)
 ```
 - **L29** — User approved artboard 02 (horizontal tree): "Quedo hermoso", then S17, then "Me encanta, vamos con esto entonces". Mockup numbers fixed so the tree and table agree (Sí: 18 utilizables / 12 no). Open choice not answered by the user: base of the Editadas split %; implemented as in the approved artboard (% of Editadas).
 - **L30** — Mockup committed with T11 (design/estadisticas-arbol/).
+- **L31** — T12 evidence (S14-S17): tests first (`arbolDeCards`, `diasDecision`, `resultadoRevisadas` subtotals; RED: suite failed with "arbolDeCards is not a function" before implementing), then estadisticas.test.ts 52/52. Full run `ML_API_URL=https://ml.example.com npx vitest run`: 319 passed / 34 skipped (DB int skipped: no query changed, so no DB run); astro check 0 errors / 0 warnings; build OK. Page: horizontal tree (Todas = Pendientes in range by `creado_en` + Revisadas; No/Sí marca each split utilizables/no utilizables; Aprobadas/Editadas, Editadas split, % of Editadas), 100 % stacked Chart.js bars per day with 90 % goal plugin, n per day and "sin datos", verdict kept, results table grouped with green/red borders, responsive CSS from the artboard. Removed from the page: `cambiosEnListas`, old mark cards and readiness line chart (`resumirMarca`/`marcaDelAgente` stay exported, tested but unused by the page). Not verified visually (no DB/ML locally); docs/criterios-estadisticas.md and README updated.
