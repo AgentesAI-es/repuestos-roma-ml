@@ -251,7 +251,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
     ) : (
       <p class="muted empty">No hay días en el rango seleccionado.</p>
     )}
-    <p class="muted note-in">Debajo de cada día: cantidad de respuestas sin revisión. Los días con pocas (menos de 5) varían mucho. Días en hora de Argentina, según el rango elegido; el número dentro de la barra es el % utilizable del día. Las sin clasificar no entran en ningún %.</p>
+    <p class="muted note-in">Fila «Respuestas»: cantidad de respuestas sin revisión de cada día. Los días con pocas (menos de 5) varían mucho. Días en hora de Argentina, según el rango elegido; el número dentro de la barra es el % utilizable del día. Las sin clasificar no entran en ningún %.</p>
   </section>
 
   <section class="card section" aria-label="Respuestas revisadas por día">
@@ -409,7 +409,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
         ctx.fillText(`Meta ${meta} %`, chartArea.right - 4, yMeta - 5);
         ctx.restore();
       },
-      // Rótulos de las dos filas del eje x ("Día" y "Respuestas"), alineados con las líneas que dibuja Chart.js.
+      // Rótulos de las dos filas del eje x ("Respuestas" arriba, "Día" abajo), alineados con las líneas que dibuja Chart.js.
       afterDraw(chart: Chart) {
         const x = chart.scales.x;
         const item = x?.getLabelItems()[0];
@@ -422,15 +422,23 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
         ctx.fillStyle = color("--text-muted");
         ctx.textAlign = "right";
         ctx.textBaseline = item.options.textBaseline as CanvasTextBaseline;
-        ["Día", "Respuestas"].forEach((t, i) => ctx.fillText(t, chartArea.left - 8, y + Number((item.options as { textOffset?: number }).textOffset ?? alto / 2) + i * alto));
+        const y0 = y + Number((item.options as { textOffset?: number }).textOffset ?? alto / 2);
+        ["Respuestas", "Día"].forEach((t, i) => ctx.fillText(t, chartArea.left - 8, y0 + i * alto));
+        // Separador entre la fila de respuestas y la de días.
+        ctx.strokeStyle = color("--border");
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(chart.scales.y.left, Math.round(y0 + alto / 2) + 0.5);
+        ctx.lineTo(chartArea.right, Math.round(y0 + alto / 2) + 0.5);
+        ctx.stroke();
         ctx.restore();
       },
     };
     new Chart(decisionCanvas, {
       type: 'bar',
       data: {
-        // Dos líneas por día: la fecha y la cantidad (rotuladas por el plugin).
-        labels: dias.map((d) => [fecha(d.dia), String(d.n)]),
+        // Dos líneas por día: la cantidad y la fecha (rotuladas por el plugin).
+        labels: dias.map((d) => [String(d.n), fecha(d.dia)]),
         datasets: [
           { label: 'Utilizables', data: dias.map((d) => d.pctUtilizables), backgroundColor: color('--si'), borderSkipped: false },
           { label: 'No utilizables', data: dias.map((d) => d.pctNoUtilizables), backgroundColor: color('--no'), borderSkipped: false },
