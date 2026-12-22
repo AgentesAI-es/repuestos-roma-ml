@@ -422,7 +422,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
         ctx.fillStyle = color("--text-muted");
         ctx.textAlign = "right";
         ctx.textBaseline = item.options.textBaseline as CanvasTextBaseline;
-        ["Día", "Respuestas"].forEach((t, i) => ctx.fillText(t, chartArea.left - 8, y + Number((item.options as { textOffset?: number }).textOffset ?? 0) + i * alto));
+        ["Día", "Respuestas"].forEach((t, i) => ctx.fillText(t, chartArea.left - 8, y + Number((item.options as { textOffset?: number }).textOffset ?? alto / 2) + i * alto));
         ctx.restore();
       },
     };
@@ -442,7 +442,7 @@ const GRUPOS_RESULTADO: { id: string; titulo: string; clase: string; clasificaci
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: { stacked: true, grid: { display: false }, border: { display: true, color: color('--text-muted') } },
-          y: { stacked: true, min: 0, max: 100, afterFit: (scale) => { scale.width = Math.max(scale.width, 64); }, ticks: { callback: (v) => `${v} %` } },
+          y: { stacked: true, min: 0, max: 100, afterFit: (scale) => { scale.width = Math.max(scale.width, 90); }, ticks: { callback: (v) => `${v} %` } },
         },
         plugins: {
           legend: { position: 'bottom' },
