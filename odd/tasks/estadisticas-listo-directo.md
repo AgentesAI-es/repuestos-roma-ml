@@ -18,6 +18,9 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **S11** — (user, verbatim): "Se podrá ver el porcentaje de marcadas listas y no enviadas a revision que se terminaron editando ?"; choice "Solo cambios de contenido" (complemento or contenido; forma and retoque menor do not count). Correction (verbatim): "No no, eso sacalo, lo que yo queria es Las que el agente NO mando a revisar (osea envio a publicar directo pero al final fueron editadas por contenido ) . Y no lo pongas ahi arriba, sino en Resultado de las revisadas abajo." → not in the agent-mark card; a row in "Resultado de las revisadas": count and % among classified answers the agent marked lista, over the range.
 - **S12** — Readiness labels (user, verbatim): "En la explicacion de Listo para publicar, pone como antes. Utilizables (todas). Utilizables (segun agente)." → the two lines (legend, tooltip and the explanation list) are named "Utilizables (todas)" (yellow, all reviewed) and "Utilizables (según agente)" (green, only those the agent marked Lista para publicar; drives the goal).
 - **S13** — Readiness period (user, verbatim): "El grafico no debe ser de lunes a domingo, mas bien segun el rango de fecha del selector, creo que por default esta 1 semana ." → replaces the weekly grouping of S5: one point per day (AR) of the selected Desde/Hasta range (same days as "Respuestas por día"; days without classified answers are gaps), and the verdict is computed over the whole selected range (utilizables among classified listas in the range; at least MIN_MUESTRA in the range, else "Sin datos suficientes"), its text naming the range instead of a week. Default range unchanged.
+- **S14** — Cards regrouped as a tree (user summary verbatim in L28): Todas → Pendientes / Revisadas; Revisadas → "¿Requirió revisión?" No (agent mark lista) / Sí (a revisar), each split into utilizables / no utilizables with counts and %; and "Aprobación": Aprobadas / Editadas, Editadas split into utilizables / no utilizables. Parent decisions: Pendientes counted within the Desde/Hasta range (by proposal date) so Todas adds up; "Sí" also split into utilizables / no utilizables.
+- **S15** — Decision chart (user choice): "Barras 100 % por día, con meta (Recomendado)" — only the answers the agent did not send to review (revisión = false), per day of the range: utilizables vs no utilizables as 100 % stacked bars, the 90 % goal line, n per day. Replaces the readiness line chart (the "Utilizables (todas)" line is dropped).
+- **S16** — Keep (user choice): "Respuestas por día" chart and the result and motive tables. Mockup first (user choice: "Boceto primero (Recomendado)") with gentle-design under design/<slug>/ before implementation.
 
 ## Tasks
 
@@ -32,6 +35,8 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **T8** — S10 — worker (context backstop) — dd/mm/aaaa date filter in /estadisticas and / — Risk: none — commit: d1fb6b7 ✅
 - **T9** — S11 — inline — content-change % among agent-marked listas in the mark card — Risk: none — commit: pending
 - **T10** — S12, S13 — worker (context backstop) — readiness chart per day of the selected range, verdict over the range, line names — Risk: none — commit: df2e533 ✅
+- **T11** — S14-S16 — worker (context backstop) — static HTML mockup of the regrouped stats page — Risk: none — commit: pending
+- **T12** — S14-S16 — pending mockup approval — implement — Risk: none — commit: pending
 
 ## Log
 
@@ -62,3 +67,52 @@ Branch: `feat/estadisticas-listo-directo`. Methodology source: the user's report
 - **L25** — User (verbatim): "En la explicacion de Listo para publicar, pone como antes. Utilizables (todas). Utilizables (segun agente). El grafico no debe ser de lunes a domingo, mas bien segun el rango de fecha del selector, creo que por default esta 1 semana ." → S12, S13, T10.
 - **L26** — T10 evidence (S12, S13): 10 RED (diasUtilizables/veredicto per day, range verdict) then vitest 44/44 in estadisticas.test.ts; full suite 301 passed / 37 skipped, with a throwaway postgres:17 (t10-test-pg, stopped) 338/338 (int 37/37, 23:30 AR boundary kept on day grouping); astro check 0 errors; build OK. Removed lunesDe/semanaAR/semanasUtilizables; field semana → dia. Page not rendered locally: chart look unverified.
 - **L27** — User (verbatim): "Ok , las que decide la meta son las Utilizables (todas) . Porque el agente puede enviar Lista para publicar estando equivocado. Tiene sentido ?" Parent explained that a wrong "lista" lowers the según-agente line, and asked what direct publishing would publish; user chose "Solo las que el agente marca lista" → the goal stays on "Utilizables (según agente)" (no change). The 0 % on 17/12 in the preview was synthetic data: 8 rows, 0 utilizables.
+- **L28** — User (verbatim):
+
+```text
+Antes necesito hacer un cambio en como muestro las estadísticas. Te voy a pasar el resumen, actualmente esta muy complicado interpretar bien. Para la visualización de las cards , estaria mejor agruparlas de otra forma y mostrar datos mejor organizados, El agrupamiento puede ser mas o meno asi, El grupo padre es todas, por debajo pendientes y revisadas. Y luego las revisadas pueden ser enviadas a revision false o true. De las que fueron false, osea que el agente decide que no necesita revision , cuantas fueron utilizables y cuantas no utilizables. De las que fueron true , cuantas editadas utilizables y cuantas no utilizables. 
+
+Basado en esto mostrar un grafico mejor para determinar si permitir al agente funcionar sin respuesta publica = false. 
+
+
+Publicación directa = revisión en false
+
+Todas = 80
+- Pendientes = 14
+- Revisadas = 66
+ x requirio revisión
+ - false-> 36 (54,5%)
+ - true -> 30 (45,5%)
+
+ x Aprobación
+ - aprobadas -> 35 (53%)
+ - Editadas -> 31 (47%)
+
+ x Aprobación (utlizables vs no)
+ - utilizables -> 35 (53%)
+ - No utilizable -> 31 (47%)
+
+
+No requirió revisión = 36
+- Utilizable (Aprobadas + ediciones irrelevantes) -> 18
+- No utilizable -> 18
+
+
+=================
+Todas = 80
+Pendientes = 14 (x%)
+Revisadas = 66 (x%) [] [] [] 
+=================
+Revisadas
+= Requirio revisión? =
+N0 = 36 (54,5%)
+- utilizables -> 18 (50%)
+- no utilizables -> 18 (50%)
+Si= 30 (45,5%)
+
+= Aprobadas =
+Aprobadas-> 35 (53%)
+Editadas -> 31 (47%)
+- utilizables -> 1
+- no utilizables -> 30 (46%)
+```
