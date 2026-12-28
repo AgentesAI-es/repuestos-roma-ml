@@ -246,6 +246,32 @@ test('con alerta: aunque el agente pida publicar y ML_RESPUESTA_PUBLICA, va a re
   expect(registro).toHaveBeenCalledWith(expect.objectContaining({ questionId: '13662962403', publicacionId: 'MLA704095902', revisionPedida: false }));
 });
 
+test('una alerta de otro tipo sola también fuerza la revisión: nota privada, sin publicar en ML', async () => {
+  setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
+  const espia = mockChatwoot();
+  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false }, context: conAlertas(alertaSpam) });
+  expect(espia).toHaveBeenCalledTimes(1);
+  expect(cuerpoEnviado(espia).url).toContain('chat.example.com');
+  expect(r).toMatchObject({ enviadoComo: 'nota_privada' });
+  expect(alertas).toHaveBeenCalledWith(alertaSpam, expect.objectContaining({ respuestaId: 'fila-1' }));
+});
+
+test('varias alertas se guardan a la vez (la espera no se suma alerta por alerta)', async () => {
+  mockChatwoot();
+  let enCurso = 0;
+  let maximo = 0;
+  alertas.mockImplementation(async () => {
+    enCurso++;
+    maximo = Math.max(maximo, enCurso);
+    await new Promise((ok) => setTimeout(ok, 20));
+    enCurso--;
+    return 'a';
+  });
+  await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false }, context: conAlertas(alertaPrecio, alertaSpam, { ...alertaSpam, titulo: 'Otro' }) });
+  expect(alertas).toHaveBeenCalledTimes(3);
+  expect(maximo).toBe(3);
+});
+
 test('con alerta: la guarda después del registro, con la publicación, la pregunta, la cuenta y la respuesta', async () => {
   mockChatwoot();
   await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false }, context: contextoConAlerta });

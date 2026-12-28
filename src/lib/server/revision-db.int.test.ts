@@ -539,6 +539,17 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
     });
     const links = async (respuestaId: string) => (await repo.filaPorId(respuestaId))!.alertaIds;
 
+    test('la misma (tipo, clave) en otra cuenta es otra alerta: no se mezclan cuentas', async () => {
+      const a = await alertasRepo.guardarAlerta(nueva('MLA-CTA', { meliConnectionId: AL }));
+      const b = await alertasRepo.guardarAlerta(nueva('MLA-CTA', { meliConnectionId: AL + 100, titulo: 'Otra cuenta' }));
+      expect(b.creada).toBe(true);
+      expect(b.id).not.toBe(a.id);
+      expect(await alertasRepo.alertaPorId(a.id)).toMatchObject({ meliConnectionId: AL, titulo: 'ML más barato que el ERP', ocurrencias: 1 });
+      const sinCuenta1 = await alertasRepo.guardarAlerta(nueva('MLA-CTA', { meliConnectionId: null }));
+      const sinCuenta2 = await alertasRepo.guardarAlerta(nueva('MLA-CTA', { meliConnectionId: null }));
+      expect(sinCuenta2).toEqual({ id: sinCuenta1.id, creada: false });
+    });
+
     test('crea una pendiente con ocurrencias 1 y el detalle tal cual (decimales incluidos)', async () => {
       const { id, creada } = await alertasRepo.guardarAlerta(nueva('MLA-AL1'));
       expect(creada).toBe(true);
@@ -553,11 +564,11 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
 
     test('dedupe: otra con el mismo tipo y clave pendiente actualiza la misma y suma ocurrencias', async () => {
       const primera = await alertasRepo.guardarAlerta(nueva('MLA-AL2'));
-      const segunda = await alertasRepo.guardarAlerta(nueva('MLA-AL2b', { clave: 'MLA-AL2', titulo: 'ML más caro que el ERP', meliConnectionId: AL + 5, questionId: '9302', urgente: true, detalle: detalle(-9000) }));
+      const segunda = await alertasRepo.guardarAlerta(nueva('MLA-AL2b', { clave: 'MLA-AL2', titulo: 'ML más caro que el ERP', questionId: '9302', urgente: true, detalle: detalle(-9000) }));
       expect(segunda).toEqual({ id: primera.id, creada: false });
       const fila = await alertasRepo.alertaPorId(primera.id);
       expect(fila).toMatchObject({
-        titulo: 'ML más caro que el ERP', publicacionId: 'MLA-AL2b', meliConnectionId: AL + 5, questionId: '9302', urgente: true, ocurrencias: 2,
+        titulo: 'ML más caro que el ERP', publicacionId: 'MLA-AL2b', meliConnectionId: AL, questionId: '9302', urgente: true, ocurrencias: 2,
       });
       expect(fila!.detalle).toEqual(detalle(-9000));
       expect(fila!.actualizadoEn).toBeInstanceOf(Date);

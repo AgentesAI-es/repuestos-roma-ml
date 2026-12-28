@@ -151,15 +151,16 @@ export const enviarRespuesta: Tool = {
     }
 
     // Después del registro (para vincular la respuesta si quedó pendiente) y sin
-    // tirar: guardar una alerta nunca frena el envío ni a las otras.
+    // tirar: guardar una alerta nunca frena el envío ni a las otras. A la vez: la
+    // espera de cada una (su lock_timeout) no se suma a la respuesta de la tool.
     const respuestaId = registro && registro.resultado !== 'ya_resuelta' ? registro.id : null;
-    for (const alerta of alertas) {
-      try {
-        await registrarAlerta(alerta, { publicacionId, questionId, meliConnectionId, respuestaId, cwMessageId: id });
-      } catch (err) {
-        console.error(`enviar_respuesta: alerta ${alerta.tipo} de ${publicacionId ?? 'publicación sin id'} no guardada`, err);
-      }
-    }
+    await Promise.all(
+      alertas.map((alerta) =>
+        registrarAlerta(alerta, { publicacionId, questionId, meliConnectionId, respuestaId, cwMessageId: id }).catch((err) => {
+          console.error(`enviar_respuesta: alerta ${alerta.tipo} de ${publicacionId ?? 'publicación sin id'} no guardada`, err);
+        }),
+      ),
+    );
 
     return {
       cwMessageId: id,

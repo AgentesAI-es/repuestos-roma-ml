@@ -41,9 +41,10 @@ const AlertaSchema = z.object({
   tipo: texto,
   urgente: z.boolean(),
   titulo: texto,
-  /** La arma quien manda la alerta; con la misma (tipo, clave) pendiente no se duplica. */
-  // Acotada: va en un índice único (una clave enorme no puede romper el guardado).
-  clave: texto.max(500).nullish(),
+  /** La arma quien manda la alerta; con la misma (tipo, clave) pendiente en la cuenta no se duplica. */
+  // Tal cual (sin recortar: dos claves distintas no se mezclan), no en blanco, y
+  // acotada: va en un índice único (una clave enorme no puede romper el guardado).
+  clave: z.string().max(500).refine((s) => s.trim().length > 0).nullish(),
   detalle: z.record(z.string(), z.unknown()),
 });
 

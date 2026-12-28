@@ -91,6 +91,7 @@ test('cada alerta se valida por separado: las inválidas se descartan y las vál
     { ...alerta, clave: '' },
     { ...alerta, clave: 12 },
     { ...alerta, clave: 'x'.repeat(501) },
+    { ...alerta, clave: '   ' },
     { ...alerta, detalle: null },
     { ...alerta, detalle: { ...detalle, caso: 'otro' } },
     { ...alerta, detalle: { ...detalle, precioMl: '222258' } },
@@ -129,4 +130,9 @@ test('entradasDetalle: pares clave/valor como texto para los tipos sin vista pro
   ]);
   expect(entradasDetalle(null)).toEqual([]);
   expect(entradasDetalle(['a'])).toEqual([]);
+});
+
+test('la clave se guarda tal cual (sin recortar): claves distintas no se mezclan', () => {
+  const [a] = leer({ ...alerta, clave: 'SKU-42 ' });
+  expect(a!.clave).toBe('SKU-42 ');
 });

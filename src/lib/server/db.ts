@@ -106,8 +106,9 @@ const MIGRACIONES: { nombre: string; sql: string }[] = [
         resuelto_en        timestamptz
       );
 
-      -- Una sola pendiente por tipo y clave: las repetidas la actualizan.
-      CREATE UNIQUE INDEX alerta_pendiente_unica ON alerta (tipo, clave) WHERE status = 'pendiente';
+      -- Una sola pendiente por tipo y clave en cada cuenta: las repetidas la actualizan.
+      -- La cuenta entra con coalesce: sin cuenta (null) también se deduplica, y dos cuentas no se mezclan.
+      CREATE UNIQUE INDEX alerta_pendiente_unica ON alerta (tipo, clave, coalesce(meli_connection_id, 0)) WHERE status = 'pendiente';
       CREATE INDEX alerta_cuenta_status_idx ON alerta (meli_connection_id, status, urgente DESC, creado_en DESC);
 
       -- Las alertas que trajo cada respuesta.

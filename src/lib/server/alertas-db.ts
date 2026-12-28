@@ -72,7 +72,7 @@ export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; cread
     const [fila] = await tx<{ id: string; creada: boolean }[]>`
       INSERT INTO alerta (tipo, titulo, clave, publicacion_id, question_id, meli_connection_id, urgente, detalle)
       VALUES (${a.tipo}, ${a.titulo}, ${a.clave}, ${a.publicacionId}, ${a.questionId}, ${a.meliConnectionId}, ${a.urgente}, ${tx.json(a.detalle as never)})
-      ON CONFLICT (tipo, clave) WHERE status = 'pendiente' DO UPDATE SET
+      ON CONFLICT (tipo, clave, coalesce(meli_connection_id, 0)) WHERE status = 'pendiente' DO UPDATE SET
         titulo = EXCLUDED.titulo,
         publicacion_id = EXCLUDED.publicacion_id,
         question_id = EXCLUDED.question_id,
