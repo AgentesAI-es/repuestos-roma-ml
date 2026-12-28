@@ -135,10 +135,10 @@ describe('pestaña Sin responder unificada', () => {
 describe('serializar', () => {
   const base = { id: 'a', creadoEn: new Date('2026-12-01T00:00:00Z'), revisadoEn: null };
 
-  it('pasa alertaId; sin alerta queda null', () => {
-    expect(serializar({ ...base, alertaId: 'al-1' } as never).alertaId).toBe('al-1');
-    expect(serializar({ ...base, alertaId: null } as never).alertaId).toBeNull();
-    expect(serializar(base as never).alertaId).toBeNull();
+  it('pasa alertaIds; sin alertas queda vacío', () => {
+    expect(serializar({ ...base, alertaIds: ['al-1', 'al-2'] } as never).alertaIds).toEqual(['al-1', 'al-2']);
+    expect(serializar({ ...base, alertaIds: [] } as never).alertaIds).toEqual([]);
+    expect(serializar(base as never).alertaIds).toEqual([]);
   });
 });
 

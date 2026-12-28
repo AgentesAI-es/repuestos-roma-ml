@@ -514,9 +514,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
   describe('alertas (migración 0004)', () => {
     const AL = 77;
     const detalle = (diferencia: number) => ({
-      tipo: 'precio' as const,
       caso: 'ml_mas_barato' as const,
-      urgente: false,
       precioMl: 45089.09,
       precioErp: 45089.09,
       seguro: null,
@@ -525,8 +523,11 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       diferenciaPct: -3.68,
       listaCodigo: 'LM',
     });
+    // Como en precio: la clave es el ID de la publicación (null = sin clave).
     const nueva = (publicacionId: string | null, extra: Partial<NuevaAlerta> = {}): NuevaAlerta => ({
       tipo: 'precio',
+      titulo: 'ML más barato que el ERP',
+      clave: publicacionId,
       publicacionId,
       questionId: '9301',
       meliConnectionId: AL,
@@ -536,29 +537,32 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       cwMessageId: null,
       ...extra,
     });
+    const links = async (respuestaId: string) => (await repo.filaPorId(respuestaId))!.alertaIds;
 
     test('crea una pendiente con ocurrencias 1 y el detalle tal cual (decimales incluidos)', async () => {
       const { id, creada } = await alertasRepo.guardarAlerta(nueva('MLA-AL1'));
       expect(creada).toBe(true);
       const fila = await alertasRepo.alertaPorId(id);
       expect(fila).toMatchObject({
-        tipo: 'precio', status: 'pendiente', publicacionId: 'MLA-AL1', questionId: '9301',
+        tipo: 'precio', titulo: 'ML más barato que el ERP', clave: 'MLA-AL1', status: 'pendiente', publicacionId: 'MLA-AL1', questionId: '9301',
         meliConnectionId: AL, urgente: false, ocurrencias: 1, actualizadoEn: null, resueltoPor: null, resueltoEn: null,
       });
       expect(fila!.detalle).toEqual(detalle(-1500));
       expect(fila!.creadoEn).toBeInstanceOf(Date);
     });
 
-    test('dedupe: otra con el mismo tipo y publicación pendiente actualiza la misma y suma ocurrencias', async () => {
+    test('dedupe: otra con el mismo tipo y clave pendiente actualiza la misma y suma ocurrencias', async () => {
       const primera = await alertasRepo.guardarAlerta(nueva('MLA-AL2'));
-      const segunda = await alertasRepo.guardarAlerta(nueva('MLA-AL2', { questionId: '9302', urgente: true, detalle: detalle(-9000) }));
+      const segunda = await alertasRepo.guardarAlerta(nueva('MLA-AL2b', { clave: 'MLA-AL2', titulo: 'ML más caro que el ERP', meliConnectionId: AL + 5, questionId: '9302', urgente: true, detalle: detalle(-9000) }));
       expect(segunda).toEqual({ id: primera.id, creada: false });
       const fila = await alertasRepo.alertaPorId(primera.id);
-      expect(fila).toMatchObject({ questionId: '9302', urgente: true, ocurrencias: 2 });
+      expect(fila).toMatchObject({
+        titulo: 'ML más caro que el ERP', publicacionId: 'MLA-AL2b', meliConnectionId: AL + 5, questionId: '9302', urgente: true, ocurrencias: 2,
+      });
       expect(fila!.detalle).toEqual(detalle(-9000));
       expect(fila!.actualizadoEn).toBeInstanceOf(Date);
       const sql = await db();
-      const [{ n }] = await sql`SELECT count(*)::int AS n FROM alerta WHERE publicacion_id = 'MLA-AL2'`;
+      const [{ n }] = await sql`SELECT count(*)::int AS n FROM alerta WHERE clave = 'MLA-AL2'`;
       expect(n).toBe(1);
     });
 
@@ -582,30 +586,75 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       expect(await alertasRepo.alertaPorId('no-es-uuid')).toBeNull();
     });
 
-    test('vincula la respuesta pendiente (alerta_id); una ya resuelta no se toca', async () => {
+    test('vincula la respuesta pendiente; una ya resuelta no se toca', async () => {
       const { id: pendiente } = await registrarEnvio(envio('9311', { meliConnectionId: AL }));
       const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL5', { respuestaId: pendiente, cwMessageId: 100 }));
-      expect(await repo.filaPorId(pendiente)).toMatchObject({ alertaId });
+      expect(await links(pendiente)).toEqual([alertaId]);
 
       const { id: resuelta } = await registrarEnvio(envio('9312', { meliConnectionId: AL }));
       await repo.tomarPendiente(resuelta, { status: 'aprobado', texto: 'Sí', revisadoPor: 'Ana', revisadoEn: new Date() });
       await alertasRepo.guardarAlerta(nueva('MLA-AL6', { respuestaId: resuelta, cwMessageId: 100 }));
-      expect(await repo.filaPorId(resuelta)).toMatchObject({ alertaId: null });
+      expect(await links(resuelta)).toEqual([]);
     });
 
-    test('reemplazar la pendiente (reenvío) borra el alerta_id: la nueva propuesta solo lleva alerta si la trajo', async () => {
+    test('dos alertas en un envío quedan vinculadas; la misma repetida no duplica el link', async () => {
+      const { id } = await registrarEnvio(envio('9313', { meliConnectionId: AL, cwMessageId: 110 }));
+      const origen = { respuestaId: id, cwMessageId: 110 };
+      const a = await alertasRepo.guardarAlerta(nueva('MLA-DOS', origen));
+      const b = await alertasRepo.guardarAlerta(nueva('MLA-DOS', { ...origen, tipo: 'spam', titulo: 'Posible spam' }));
+      expect((await alertasRepo.guardarAlerta(nueva('MLA-DOS', origen))).id).toBe(a.id);
+      expect(b.id).not.toBe(a.id);
+      expect(await links(id)).toEqual([a.id, b.id]);
+      const resuelta = await repo.tomarPendiente(id, { status: 'aprobado', texto: 'Sí', revisadoPor: 'Ana', revisadoEn: new Date() });
+      expect(resuelta!.alertaIds).toEqual([a.id, b.id]);
+    });
+
+    test('un tipo genérico se guarda con su detalle', async () => {
+      const spam = { puntaje: 0.9, enlaces: ['x.com'], extra: { a: null } };
+      const { id } = await alertasRepo.guardarAlerta(nueva(null, { tipo: 'spam', titulo: 'Posible spam', detalle: spam }));
+      expect(await alertasRepo.alertaPorId(id)).toMatchObject({ tipo: 'spam', titulo: 'Posible spam', clave: null, detalle: spam });
+    });
+
+    test('reemplazar la pendiente (reenvío) borra sus links; las resueltas no se tocan', async () => {
       const { id } = await registrarEnvio(envio('9321', { meliConnectionId: AL, cwMessageId: 500 }));
       const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL7', { respuestaId: id, cwMessageId: 500 }));
-      expect(await repo.filaPorId(id)).toMatchObject({ alertaId });
-      await registrarEnvio(envio('9321', { meliConnectionId: AL, cwMessageId: 501, respuestaPropuesta: 'Otra' }));
-      expect(await repo.filaPorId(id)).toMatchObject({ alertaId: null, cwMessageId: 501 });
+      expect(await links(id)).toEqual([alertaId]);
+      const reenvio = await registrarEnvio(envio('9321', { meliConnectionId: AL, cwMessageId: 501, respuestaPropuesta: 'Otra' }));
+      expect(reenvio).toEqual({ id, resultado: 'actualizada' });
+      expect(await repo.filaPorId(id)).toMatchObject({ alertaIds: [], cwMessageId: 501 });
+      expect(await alertasRepo.alertaPorId(alertaId)).toMatchObject({ status: 'pendiente' });
+
+      await alertasRepo.guardarAlerta(nueva('MLA-AL7', { respuestaId: id, cwMessageId: 501 }));
+      await repo.tomarPendiente(id, { status: 'aprobado', texto: 'Otra', revisadoPor: 'Ana', revisadoEn: new Date() });
+      expect((await registrarEnvio(envio('9321', { meliConnectionId: AL, cwMessageId: 502 }))).resultado).toBe('ya_resuelta');
+      expect(await links(id)).toEqual([alertaId]);
+    });
+
+    test('un reenvío que espera a un link en curso también lo borra', async () => {
+      const sql = await db();
+      const { id } = await registrarEnvio(envio('9323', { meliConnectionId: AL, cwMessageId: 650 }));
+      const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL10'));
+      const otra = await sql.reserve();
+      let reenvio: Promise<unknown>;
+      try {
+        await otra`BEGIN`;
+        await otra`SELECT 1 FROM respuesta_agente WHERE id = ${id} FOR SHARE`;
+        await otra`INSERT INTO respuesta_alerta (respuesta_id, alerta_id) VALUES (${id}, ${alertaId})`;
+        reenvio = registrarEnvio(envio('9323', { meliConnectionId: AL, cwMessageId: 651 }));
+        await new Promise((r) => setTimeout(r, 200));
+        await otra`COMMIT`;
+      } finally {
+        otra.release();
+      }
+      await reenvio!;
+      expect(await links(id)).toEqual([]);
     });
 
     test('no vincula si la pendiente ya es de otro envío (otro cw_message_id)', async () => {
       const { id } = await registrarEnvio(envio('9322', { meliConnectionId: AL, cwMessageId: 600 }));
       await registrarEnvio(envio('9322', { meliConnectionId: AL, cwMessageId: 601 }));
       await alertasRepo.guardarAlerta(nueva('MLA-AL8', { respuestaId: id, cwMessageId: 600 }));
-      expect(await repo.filaPorId(id)).toMatchObject({ alertaId: null });
+      expect(await links(id)).toEqual([]);
     });
 
     test('alertasPorIds acepta los mismos ids que alertaPorId (mayúsculas incluidas)', async () => {
@@ -630,7 +679,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
         error.mockRestore();
       }
       expect(await alertasRepo.alertaPorId(alertaId)).toMatchObject({ publicacionId: 'MLA-LOCK', status: 'pendiente' });
-      expect(await repo.filaPorId(id)).toMatchObject({ alertaId: null });
+      expect(await links(id)).toEqual([]);
       const valores = await Promise.all(Array.from({ length: 10 }, () => sql`SELECT current_setting('lock_timeout') AS l, pg_sleep(0.02)`));
       expect(new Set(valores.map((v) => v[0]!.l))).toEqual(new Set(['0']));
     }, 20000);
@@ -642,9 +691,9 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       expect((await alertasRepo.alertaPorId(res[0]!.id))!.ocurrencias).toBe(10);
     });
 
-    test('sin publicación no hay dedupe: cada una crea la suya', async () => {
-      const a = await alertasRepo.guardarAlerta(nueva(null));
-      const b = await alertasRepo.guardarAlerta(nueva(null));
+    test('sin clave no hay dedupe (aunque sea la misma publicación): cada una crea la suya', async () => {
+      const a = await alertasRepo.guardarAlerta(nueva('MLA-SC', { clave: null }));
+      const b = await alertasRepo.guardarAlerta(nueva('MLA-SC', { clave: null }));
       expect(b.creada).toBe(true);
       expect(b.id).not.toBe(a.id);
     });

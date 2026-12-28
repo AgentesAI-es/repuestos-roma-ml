@@ -112,8 +112,10 @@ const replyFormId = `responder-${q.id}`;
 
   <div class="side">
     <AgentBadge status={noPublicada ? 'sin_responder' : agentStatus} />
-    {agent?.alertaId && (
-      <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="badge badge-warning alerta">⚠ Alerta de precio</a>
+    {!!agent?.alertaIds?.length && (
+      <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="badge badge-warning alerta">
+        ⚠ Alerta{agent.alertaIds.length > 1 && ` (${agent.alertaIds.length})`}
+      </a>
     )}
     <div class="actions">
       {

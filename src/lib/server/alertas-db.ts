@@ -2,26 +2,29 @@
  * Las consultas de `alerta` (migración 0004), sin reglas: las reglas viven en
  * `alertas.ts`.
  *
- * Una sola pendiente por (tipo, publicacion_id): el índice único parcial
- * `alerta_pendiente_unica` hace que diez preguntas sobre la misma publicación
- * actualicen una alerta (sumando `ocurrencias`) en vez de crear diez. Una vez
- * resuelta o descartada, la próxima crea otra pendiente.
+ * Una sola pendiente por (tipo, clave): el índice único parcial
+ * `alerta_pendiente_unica` hace que diez preguntas con la misma clave
+ * actualicen una alerta (sumando `ocurrencias`) en vez de crear diez. Sin clave
+ * cada una se guarda aparte. Una vez resuelta o descartada, la próxima crea otra
+ * pendiente. Las respuestas que la trajeron quedan en `respuesta_alerta`.
  */
 import { db } from './db';
-import type { StatusAlerta, TipoAlerta } from '../alertas';
+import type { StatusAlerta } from '../alertas';
 
 export interface FilaAlerta {
   id: string;
   creadoEn: Date;
   actualizadoEn: Date | null;
-  tipo: TipoAlerta;
+  tipo: string;
+  titulo: string;
+  clave: string | null;
   status: StatusAlerta;
   urgente: boolean;
   publicacionId: string | null;
   /** La última pregunta que la disparó. */
   questionId: string | null;
   meliConnectionId: number | null;
-  /** Lo que mandó la API, tal cual (para `precio`: `AlertaPrecio`). */
+  /** Lo que mandó la API (para `precio`: `DetallePrecio`). */
   detalle: Record<string, unknown>;
   ocurrencias: number;
   resueltoPor: string | null;
@@ -30,32 +33,34 @@ export interface FilaAlerta {
 
 const COLUMNAS = `
   id::text AS id, creado_en AS "creadoEn", actualizado_en AS "actualizadoEn",
-  tipo, status::text AS status, urgente, publicacion_id AS "publicacionId",
+  tipo, titulo, clave, status::text AS status, urgente, publicacion_id AS "publicacionId",
   question_id AS "questionId", meli_connection_id AS "meliConnectionId",
   detalle, ocurrencias, resuelto_por AS "resueltoPor", resuelto_en AS "resueltoEn"`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface NuevaAlerta {
-  tipo: TipoAlerta;
+  tipo: string;
+  titulo: string;
+  /** null = sin clave: siempre crea (NULL no choca en el índice). */
+  clave: string | null;
   publicacionId: string | null;
   questionId: string | null;
   meliConnectionId: number | null;
   urgente: boolean;
   detalle: Record<string, unknown>;
-  /** La respuesta que la trajo: se vincula (`respuesta_agente.alerta_id`) solo si sigue pendiente. */
+  /** La respuesta que la trajo: se vincula (`respuesta_alerta`) solo si sigue pendiente. */
   respuestaId: string | null;
   /**
    * La nota de Chatwoot de ese envío: se vincula solo si la pendiente sigue siendo
-   * la de este envío (otro reenvío en el medio la reemplazó y borró el link).
+   * la de este envío (otro reenvío en el medio la reemplazó y borró sus links).
    */
   cwMessageId: number | null;
 }
 
 /**
- * Crea o actualiza la pendiente de (tipo, publicación) y vincula la respuesta,
- * en una transacción. `xmax = 0` distingue una insertada de una actualizada.
- * Sin publicación no hay conflicto posible (NULL no choca en el índice): crea.
+ * Crea o actualiza la pendiente de (tipo, clave) y vincula la respuesta, en una
+ * transacción. `xmax = 0` distingue una insertada de una actualizada.
  */
 export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; creada: boolean }> {
   const sql = await db();
@@ -65,9 +70,11 @@ export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; cread
     await tx`SET LOCAL lock_timeout = '2s'`;
     await tx`SET LOCAL statement_timeout = '4s'`;
     const [fila] = await tx<{ id: string; creada: boolean }[]>`
-      INSERT INTO alerta (tipo, publicacion_id, question_id, meli_connection_id, urgente, detalle)
-      VALUES (${a.tipo}, ${a.publicacionId}, ${a.questionId}, ${a.meliConnectionId}, ${a.urgente}, ${tx.json(a.detalle as never)})
-      ON CONFLICT (tipo, publicacion_id) WHERE status = 'pendiente' DO UPDATE SET
+      INSERT INTO alerta (tipo, titulo, clave, publicacion_id, question_id, meli_connection_id, urgente, detalle)
+      VALUES (${a.tipo}, ${a.titulo}, ${a.clave}, ${a.publicacionId}, ${a.questionId}, ${a.meliConnectionId}, ${a.urgente}, ${tx.json(a.detalle as never)})
+      ON CONFLICT (tipo, clave) WHERE status = 'pendiente' DO UPDATE SET
+        titulo = EXCLUDED.titulo,
+        publicacion_id = EXCLUDED.publicacion_id,
         question_id = EXCLUDED.question_id,
         meli_connection_id = EXCLUDED.meli_connection_id,
         urgente = EXCLUDED.urgente,
@@ -78,11 +85,16 @@ export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; cread
     if (a.respuestaId && a.cwMessageId) {
       // En un savepoint: si el link falla (p. ej. el lock_timeout porque alguien
       // está tocando la respuesta), la alerta se guarda igual, sin link.
+      // FOR SHARE: ante un reenvío o una aprobación en curso, espera y vuelve a
+      // evaluar el WHERE sobre la fila nueva.
       try {
         await tx.savepoint(
           (sp) => sp`
-            UPDATE respuesta_agente SET alerta_id = ${fila!.id}
-            WHERE id = ${a.respuestaId} AND status = 'pendiente' AND cw_message_id = ${a.cwMessageId}`,
+            INSERT INTO respuesta_alerta (respuesta_id, alerta_id)
+            SELECT id, ${fila!.id}::uuid FROM respuesta_agente
+            WHERE id = ${a.respuestaId} AND status = 'pendiente' AND cw_message_id = ${a.cwMessageId}
+            FOR SHARE
+            ON CONFLICT DO NOTHING`,
         );
       } catch (err) {
         console.error(`alerta ${fila!.id}: guardada, pero no se pudo vincular a la respuesta ${a.respuestaId}`, err);

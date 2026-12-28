@@ -176,7 +176,7 @@ x-api-key: {TOOL_API_KEY}
 - **Si la respuesta es pública** (el agente no pide revisión Y `ML_RESPUESTA_PUBLICA=true`) se publica en Mercado Libre por la integración (`POST /questions/{id}/answer`), con el `question_id` y el `meli_connection_id` del contexto; no pasa por Chatwoot ni hace falta su token. Si falta alguno, responde 422 `SIN_PREGUNTA_ML` y no publica (no cae a Chatwoot); `cwMessageId` es `null`. Publicar no se deshace ni se reintenta. **Si no** (pidió revisión, `FORZAR_REVISION` o `ML_RESPUESTA_PUBLICA` apagado), deja una nota privada en la conversación de Chatwoot. `enviadoComo` le dice al agente a dónde fue.
 - Con `revision: true` registra la propuesta en `respuesta_agente` (la nota lleva "⏳ Pendiente de revisión"; la tabla guarda el texto limpio). **Una fila por pregunta**: si el agente la vuelve a mandar pendiente, se pisa; si ya está resuelta, no se toca y se le avisa (`registro: "ya_resuelta"`). Es un solo `INSERT … ON CONFLICT … WHERE status = 'pendiente'`.
 - Registra después de enviar y sin fallar si el registro falla: el mensaje ya salió, y un error haría que el agente reintente y lo duplique.
-- **Alerta de precio.** Si el contexto trae `publicacion.alertaPrecio` (la manda Repuestos Roma API en `/contexto` solo cuando hay que alertar; null o ausente = no hay alerta), la respuesta va a revisión aunque el agente pida publicarla y la alerta se guarda en `alerta` (ver abajo). Se lee del contexto, nunca del payload, y se valida: una inválida cuenta como ausente. HM-ML no evalúa umbrales ni recalcula `urgente`. **El agente no se entera**: el resultado es el mismo que con `FORZAR_REVISION` (`revision_pedida` guarda igual lo que pidió). Se guarda después del registro y sin fallar si falla.
+- **Alertas.** Si el contexto trae `publicacion.alertas` (una lista que manda la API de contexto del cliente; `[]` o ausente = no hay) con al menos una alerta válida, la respuesta va a revisión aunque el agente pida publicarla y las alertas se guardan en `alerta` (ver abajo). Cada una es `{ tipo, urgente, titulo, clave?, detalle }` y se valida por separado: la inválida (p. ej. sin `titulo`) se ignora sin frenar a las otras ni el envío. Se leen del contexto, nunca del payload. HM-ML no evalúa umbrales ni recalcula `urgente`. **El agente no se entera**: el resultado es el mismo que con `FORZAR_REVISION` (`revision_pedida` guarda igual lo que pidió). Se guardan después del registro, una por una, y sin fallar si fallan.
 - Respuestas: 200 `{ ok, tool, resultado }`; 400 con `detalles` por campo (el agente se corrige); 401 key inválida; 503 sin `TOOL_API_KEY`; 502 si falla Chatwoot.
 
 ## La cola de revisión (`respuesta_agente`)
@@ -193,16 +193,25 @@ status             pendiente -> aprobado | editado
 cw_account_id / cw_conversation_id / cw_message_id   la nota del agente en Chatwoot
 revision_pedida     lo que pidió el agente en enviar_respuesta, antes de FORZAR_REVISION: true = a revisar, false = lista para publicar; null = sin dato (filas anteriores a la migración 0002, sin backfill). Se pisa mientras la fila está pendiente
 revisado_por / revisado_en / actualizado_en
-alerta_id           la alerta que trajo (migración 0004); null = ninguna
 ```
 
-### Alertas (`alerta`, migración 0004)
+### Alertas (`alerta` y `respuesta_alerta`, migración 0004)
 
-Hoy solo `tipo = 'precio'` (el precio en ML no coincide con el esperado del ERP, `src/lib/alertas.ts`). `detalle` guarda lo que mandó la API tal cual (`caso`, `precioMl`, `precioErp`, `seguro`, `precioEsperado`, `diferencia`, `diferenciaPct`, `listaCodigo`; importes en ARS con hasta 2 decimales). **Una sola pendiente por tipo y publicación** (índice único parcial): si se repite, se actualiza (`detalle`, `urgente`, la última `question_id`, `actualizado_en`) y suma `ocurrencias`; una vez resuelta o descartada, la próxima crea otra. La respuesta que la trajo se vincula (`respuesta_agente.alerta_id`) solo si sigue pendiente y es la de ese envío (mismo `cw_message_id`); un reenvío de la pregunta pendiente borra el link, y la propuesta nueva solo lleva alerta si la trajo. Status: `pendiente -> resuelta | descartada`, lo cierra una persona; no bloquea aprobar la respuesta.
+Genéricas: las manda la API de contexto del cliente en `context.publicacion.alertas` (`src/lib/alertas.ts`).
+
+```json
+{ "tipo": "precio", "urgente": false, "titulo": "ML más barato que el ERP", "clave": "MLA785831612",
+  "detalle": { "caso": "ml_mas_barato", "precioMl": 255232, "precioErp": 267994, "seguro": null,
+               "precioEsperado": 267994, "diferencia": -12762, "diferenciaPct": -4.76, "listaCodigo": "LM" } }
+```
+
+`tipo`, `urgente`, `titulo` y `detalle` son obligatorios. Con `tipo: "precio"` (hoy el único que se envía) el `detalle` tiene que ser el del ejemplo (`caso`: `ml_mas_caro` | `ml_mas_barato`; `seguro`: `{ codigo, importe }` o null; importes en ARS con hasta 2 decimales); con cualquier otro tipo es un objeto libre y se guarda tal cual.
+
+**Una sola pendiente por `(tipo, clave)`** (índice único parcial): si se repite, se actualiza (`titulo`, `urgente`, `detalle`, publicación, pregunta y cuenta, `actualizado_en`) y suma `ocurrencias`; una vez resuelta o descartada, la próxima crea otra. La `clave` (hasta 200 caracteres) la arma quien manda la alerta; sin clave cada una se guarda aparte. Una respuesta puede traer varias: se vinculan en `respuesta_alerta (respuesta_id, alerta_id)`, solo si sigue pendiente y es la de ese envío (mismo `cw_message_id`). Un reenvío de la pregunta pendiente borra los links, y la propuesta nueva solo lleva alertas si las trajo. Status: `pendiente -> resuelta | descartada`, lo cierra una persona; no bloquea aprobar la respuesta.
 
 #### Vista `/alertas`
 
-Se entra desde la bandeja (**Alertas**, con el número de pendientes de la cuenta). Filtra por estado (`?status=pendiente` por defecto, `resuelta`, `descartada`, `todas`) y por cuenta (`?connection=<id>` o `todas`), de a 50, con las urgentes primero. Cada alerta muestra la publicación, el link a la pregunta, los precios (ML, ERP, seguro, esperado, diferencia) y cuántas preguntas la dispararon. En las pendientes, **Resuelta** o **Descartar** (`POST /api/alertas`) la cierran; queda quién y cuándo. La respuesta que trajo una alerta lleva un aviso: "⚠ Alerta de precio" en la card de la bandeja y, en el detalle, el caso con precio en ML, esperado y diferencia. El aviso no bloquea la aprobación.
+Se entra desde la bandeja (**Alertas**, con el número de pendientes de la cuenta). Filtra por estado (`?status=pendiente` por defecto, `resuelta`, `descartada`, `todas`) y por cuenta (`?connection=<id>` o `todas`), de a 50, con las urgentes primero. Cada alerta muestra su título, la publicación, el link a la pregunta y cuántas preguntas la dispararon; las de precio, además, los precios (ML, ERP, seguro, esperado, diferencia), y los otros tipos, las claves y valores del `detalle`. En las pendientes, **Resuelta** o **Descartar** (`POST /api/alertas`) la cierran; queda quién y cuándo. La respuesta que trajo alertas lleva un aviso: "⚠ Alerta" en la card de la bandeja (con la cantidad si son varias) y, en el detalle, el título de cada una (en precio, también precio en ML, esperado y diferencia). El aviso no bloquea la aprobación.
 
 
 La tabla solo tiene lo que el agente mandó **pidiendo revisión**. El panel muestra tres estados por pregunta:

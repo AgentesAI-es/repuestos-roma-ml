@@ -1,10 +1,8 @@
 import { expect, test } from 'vitest';
-import { formatDiferencia, formatDiferenciaPct, formatImporte, leerAlertaPrecio, leerDetalle } from './alertas';
+import { formatDiferencia, formatDiferenciaPct, formatImporte, entradasDetalle, leerAlertas, leerDetalle } from './alertas';
 
-const alerta = {
-  tipo: 'precio',
+const detalle = {
   caso: 'ml_mas_barato',
-  urgente: true,
   precioMl: 222258,
   precioErp: 222258,
   seguro: { codigo: 'SEGURO', importe: 8500 },
@@ -13,6 +11,7 @@ const alerta = {
   diferenciaPct: -3.68,
   listaCodigo: 'LM',
 };
+const alerta = { tipo: 'precio', urgente: true, titulo: 'ML más barato que el ERP', clave: 'MLA1', detalle };
 
 const conPublicacion = (publicacion: unknown) => ({ cw_account_id: '3', publicacion });
 
@@ -20,7 +19,7 @@ const conPublicacion = (publicacion: unknown) => ({ cw_account_id: '3', publicac
 const plano = (s: string) => s.replace(/\s/g, ' ');
 
 test('leerDetalle: lo que falta o está mal queda afuera, el resto se muestra', () => {
-  expect(leerDetalle(alerta)).toEqual(alerta);
+  expect(leerDetalle(detalle)).toEqual(detalle);
   const d = leerDetalle({ caso: 'otro', precioMl: '10', precioErp: 12.5, seguro: null });
   expect(d.precioErp).toBe(12.5);
   expect(d.seguro).toBeNull();
@@ -45,42 +44,89 @@ test('formatDiferencia y formatDiferenciaPct llevan signo', () => {
   expect(formatDiferenciaPct(undefined)).toBe('—');
 });
 
-test('lee la alerta de context.publicacion.alertaPrecio', () => {
-  expect(leerAlertaPrecio(conPublicacion({ publicacion: { id: 'MLA1' }, alertaPrecio: alerta }))).toEqual(alerta);
+const leer = (...alertas: unknown[]) => leerAlertas(conPublicacion({ alertas }));
+
+test('el ejemplo del contrato (S1) se lee tal cual', () => {
+  const ejemplo = JSON.parse(
+    '{"tipo":"precio","urgente":false,"titulo":"ML más barato que el ERP","clave":"MLA785831612","detalle":{"caso":"ml_mas_barato","precioMl":255232,"precioErp":267994,"seguro":null,"precioEsperado":267994,"diferencia":-12762,"diferenciaPct":-4.76,"listaCodigo":"LM"}}',
+  );
+  expect(leer(ejemplo)).toEqual([ejemplo]);
 });
 
-test('acepta importes con decimales y seguro null', () => {
-  const a = { ...alerta, caso: 'ml_mas_caro', urgente: false, precioErp: 45089.09, seguro: null, precioEsperado: 45089.09, precioMl: 47000, diferencia: 1910.91, diferenciaPct: 4.24 };
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: a }))).toEqual(a);
+test('acepta importes con decimales y seguro null; sin clave (ausente o null) queda null', () => {
+  const d = { ...detalle, caso: 'ml_mas_caro', precioErp: 45089.09, seguro: null, precioEsperado: 45089.09, precioMl: 47000, diferencia: 1910.91, diferenciaPct: 4.24 };
+  const { clave, ...sinClave } = { ...alerta, detalle: d };
+  expect(leer(sinClave, { ...sinClave, clave: null })).toEqual([{ ...sinClave, clave: null }, { ...sinClave, clave: null }]);
 });
 
-test('null, ausente o sin context.publicacion: no hay alerta', () => {
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: null }))).toBeNull();
-  expect(leerAlertaPrecio(conPublicacion({ publicacion: { id: 'MLA1' } }))).toBeNull();
-  expect(leerAlertaPrecio({ cw_account_id: '3' })).toBeNull();
-  expect(leerAlertaPrecio(conPublicacion('no es objeto'))).toBeNull();
+test('lista vacía, ausente, que no es lista o sin context.publicacion: no hay alertas', () => {
+  expect(leer()).toEqual([]);
+  expect(leerAlertas(conPublicacion({ publicacion: { id: 'MLA1' } }))).toEqual([]);
+  expect(leerAlertas(conPublicacion({ alertas: alerta }))).toEqual([]);
+  expect(leerAlertas(conPublicacion({ alertas: null }))).toEqual([]);
+  expect(leerAlertas({ cw_account_id: '3' })).toEqual([]);
+  expect(leerAlertas(conPublicacion('no es objeto'))).toEqual([]);
+  expect(leerAlertas(conPublicacion('null'))).toEqual([]);
+});
+
+test('alertaPrecio y context.alertas se ignoran', () => {
+  expect(leerAlertas(conPublicacion({ alertaPrecio: { tipo: 'precio', urgente: true, ...detalle } }))).toEqual([]);
+  expect(leerAlertas({ alertas: [alerta] })).toEqual([]);
 });
 
 test('context.publicacion como JSON en texto también se lee', () => {
-  expect(leerAlertaPrecio(conPublicacion(JSON.stringify({ alertaPrecio: alerta })))).toEqual(alerta);
+  expect(leerAlertas(conPublicacion(JSON.stringify({ alertas: [alerta] })))).toEqual([alerta]);
 });
 
-test('inválida (caso desconocido, número como texto, falta un campo): no hay alerta, no tira', () => {
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: { ...alerta, caso: 'otro' } }))).toBeNull();
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: { ...alerta, precioMl: '222258' } }))).toBeNull();
-  const { diferencia, ...sinDiferencia } = alerta;
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: sinDiferencia }))).toBeNull();
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: { ...alerta, precioMl: Number.NaN } }))).toBeNull();
+test('cada alerta se valida por separado: las inválidas se descartan y las válidas quedan', () => {
+  const { titulo, ...sinTitulo } = alerta;
+  const { diferencia, ...sinDiferencia } = detalle;
+  const invalidas = [
+    null,
+    'texto',
+    sinTitulo,
+    { ...alerta, titulo: '   ' },
+    { ...alerta, tipo: '' },
+    { ...alerta, urgente: 'true' },
+    { ...alerta, clave: '' },
+    { ...alerta, clave: 12 },
+    { ...alerta, clave: 'x'.repeat(501) },
+    { ...alerta, detalle: null },
+    { ...alerta, detalle: { ...detalle, caso: 'otro' } },
+    { ...alerta, detalle: { ...detalle, precioMl: '222258' } },
+    { ...alerta, detalle: { ...detalle, precioMl: Number.NaN } },
+    { ...alerta, detalle: sinDiferencia },
+    { tipo: 'spam', urgente: false, titulo: 'Spam', detalle: ['no es objeto'] },
+    { tipo: 'spam', urgente: false, titulo: 'Spam' },
+  ];
+  for (const x of invalidas) expect(leer(x)).toEqual([]);
+  expect(leer(...invalidas, alerta)).toEqual([alerta]);
 });
 
-test('ignora campos extra que no están en el contrato', () => {
-  expect(leerAlertaPrecio(conPublicacion({ alertaPrecio: { ...alerta, otro: 1 } }))).toEqual(alerta);
+test('otro tipo se acepta con su detalle tal cual', () => {
+  const spam = { tipo: 'spam', urgente: false, titulo: 'Posible spam', detalle: { puntaje: 0.9, enlaces: ['x.com'], extra: null } };
+  expect(leer(spam)).toEqual([{ ...spam, clave: null }]);
 });
 
-// Respuestas reales de /contexto (Repuestos Roma API, MLA785831612 y MLA826141402).
+test('en precio se ignoran campos extra que no están en el contrato', () => {
+  expect(leer({ ...alerta, otro: 1, detalle: { ...detalle, otro: 1 } })).toEqual([alerta]);
+});
+
+// Respuestas reales de /contexto (Repuestos Roma API, MLA785831612 y MLA826141402), en la forma nueva.
 test('ejemplos reales de la API: ML más barato y ML más caro, sin seguro', () => {
-  const barato = { tipo: 'precio', caso: 'ml_mas_barato', urgente: false, precioMl: 255232, precioErp: 267994, seguro: null, precioEsperado: 267994, diferencia: -12762, diferenciaPct: -4.76, listaCodigo: 'LM' };
-  const caro = { tipo: 'precio', caso: 'ml_mas_caro', urgente: false, precioMl: 355174, precioErp: 227402, seguro: null, precioEsperado: 227402, diferencia: 127772, diferenciaPct: 56.19, listaCodigo: 'LM' };
-  expect(leerAlertaPrecio(conPublicacion({ publicacion: { id: 'MLA785831612' }, alertaPrecio: barato }))).toEqual(barato);
-  expect(leerAlertaPrecio(conPublicacion({ publicacion: { id: 'MLA826141402' }, alertaPrecio: caro }))).toEqual(caro);
+  const barato = { tipo: 'precio', urgente: false, titulo: 'ML más barato que el ERP', clave: 'MLA785831612', detalle: { caso: 'ml_mas_barato', precioMl: 255232, precioErp: 267994, seguro: null, precioEsperado: 267994, diferencia: -12762, diferenciaPct: -4.76, listaCodigo: 'LM' } };
+  const caro = { tipo: 'precio', urgente: false, titulo: 'ML más caro que el ERP', clave: 'MLA826141402', detalle: { caso: 'ml_mas_caro', precioMl: 355174, precioErp: 227402, seguro: null, precioEsperado: 227402, diferencia: 127772, diferenciaPct: 56.19, listaCodigo: 'LM' } };
+  expect(leer(barato)).toEqual([barato]);
+  expect(leer(caro)).toEqual([caro]);
+});
+
+test('entradasDetalle: pares clave/valor como texto para los tipos sin vista propia', () => {
+  expect(entradasDetalle({ motivo: 'enlace', puntaje: 0.9, lista: ['a'], nada: null })).toEqual([
+    ['motivo', 'enlace'],
+    ['puntaje', '0.9'],
+    ['lista', '["a"]'],
+    ['nada', '—'],
+  ]);
+  expect(entradasDetalle(null)).toEqual([]);
+  expect(entradasDetalle(['a'])).toEqual([]);
 });

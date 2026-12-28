@@ -2,7 +2,7 @@
  * Reglas de las alertas: registrarlas desde `enviar_respuesta` y cerrarlas
  * desde el panel. Las consultas viven en `alertas-db.ts`.
  */
-import type { AlertaPrecio } from '../alertas';
+import type { Alerta } from '../alertas';
 import * as repo from './alertas-db';
 import type { FilaAlerta } from './alertas-db';
 import { HttpError } from './errors';
@@ -17,18 +17,9 @@ export interface OrigenAlerta {
   cwMessageId: number | null;
 }
 
-/** Guarda (o actualiza la pendiente de la misma publicación) y devuelve su id. */
-export async function registrarAlerta(alerta: AlertaPrecio, origen: OrigenAlerta): Promise<string> {
-  const { id } = await repo.guardarAlerta({
-    tipo: alerta.tipo,
-    publicacionId: origen.publicacionId,
-    questionId: origen.questionId,
-    meliConnectionId: origen.meliConnectionId,
-    urgente: alerta.urgente,
-    detalle: alerta,
-    respuestaId: origen.respuestaId,
-    cwMessageId: origen.cwMessageId,
-  });
+/** Guarda (o actualiza la pendiente del mismo tipo y clave) y devuelve su id. */
+export async function registrarAlerta(alerta: Alerta, origen: OrigenAlerta): Promise<string> {
+  const { id } = await repo.guardarAlerta({ ...alerta, ...origen });
   return id;
 }
 

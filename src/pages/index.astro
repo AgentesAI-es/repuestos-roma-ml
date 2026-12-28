@@ -291,7 +291,7 @@ const returnTo = hrefWith({});
       <a href={`/estadisticas?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`} class="btn btn-sm btn-outline" title="Respuestas del agente aprobadas y editadas por día">
         Estadísticas
       </a>
-      <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="btn btn-sm btn-outline" title="Alertas de precio">
+      <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="btn btn-sm btn-outline" title="Alertas">
         Alertas
         {alertasPendientes > 0 && <span class="tab-count" title={`${alertasPendientes} pendientes`}>{alertasPendientes}</span>}
       </a>

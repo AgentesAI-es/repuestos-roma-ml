@@ -10,23 +10,19 @@ const { cerrarAlerta, registrarAlerta } = await import('./alertas');
 afterEach(() => vi.mocked(repo.guardarAlerta).mockReset());
 
 const fila = (extra: Partial<FilaAlerta> = {}): FilaAlerta => ({
-  id: 'a1', creadoEn: new Date(), actualizadoEn: null, tipo: 'precio', status: 'pendiente', urgente: false,
+  id: 'a1', creadoEn: new Date(), actualizadoEn: null, tipo: 'precio', status: 'pendiente', urgente: false, titulo: 'T', clave: 'MLA1',
   publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, detalle: {}, ocurrencias: 1,
   resueltoPor: null, resueltoEn: null, ...extra,
 });
 
-const alerta = {
-  tipo: 'precio' as const, caso: 'ml_mas_barato' as const, urgente: true, precioMl: 100, precioErp: 1200,
-  seguro: null, precioEsperado: 1200, diferencia: -1100, diferenciaPct: -91.67, listaCodigo: 'LM',
-};
+const alerta = { tipo: 'precio', urgente: true, titulo: 'ML más barato que el ERP', clave: 'MLA1', detalle: { caso: 'ml_mas_barato' } };
 
-test('registrarAlerta: guarda tipo, urgente y el detalle tal cual, con el origen', async () => {
+test('registrarAlerta: guarda tipo, titulo, clave, urgente y detalle, con el origen', async () => {
   vi.mocked(repo.guardarAlerta).mockResolvedValue({ id: 'a1', creada: true });
-  const id = await registrarAlerta(alerta, { publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, respuestaId: 'r1', cwMessageId: 7 });
+  const origen = { publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, respuestaId: 'r1', cwMessageId: 7 };
+  const id = await registrarAlerta(alerta, origen);
   expect(id).toBe('a1');
-  expect(repo.guardarAlerta).toHaveBeenCalledWith({
-    tipo: 'precio', publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, urgente: true, detalle: alerta, respuestaId: 'r1', cwMessageId: 7,
-  });
+  expect(repo.guardarAlerta).toHaveBeenCalledWith({ ...alerta, ...origen });
 });
 
 test('cerrarAlerta: pendiente -> resuelta', async () => {

@@ -211,22 +211,28 @@ test('guarda la marca que pidió el agente: revision true -> true', async () => 
   expect(registro).toHaveBeenCalledWith(expect.objectContaining({ revisionPedida: true }));
 });
 
-// --- Alerta de precio (context.publicacion.alertaPrecio) ---
+// --- Alertas (context.publicacion.alertas) ---
 
 const alertaPrecio = {
   tipo: 'precio',
-  caso: 'ml_mas_barato',
   urgente: false,
-  precioMl: 222258,
-  precioErp: 222258,
-  seguro: { codigo: 'SEGURO', importe: 8500 },
-  precioEsperado: 230758,
-  diferencia: -8500,
-  diferenciaPct: -3.68,
-  listaCodigo: 'LM',
+  titulo: 'ML más barato que el ERP',
+  clave: 'MLA704095902',
+  detalle: {
+    caso: 'ml_mas_barato',
+    precioMl: 222258,
+    precioErp: 222258,
+    seguro: { codigo: 'SEGURO', importe: 8500 },
+    precioEsperado: 230758,
+    diferencia: -8500,
+    diferenciaPct: -3.68,
+    listaCodigo: 'LM',
+  },
 };
+const alertaSpam = { tipo: 'spam', urgente: true, titulo: 'Posible spam', clave: null, detalle: { puntaje: 0.9 } };
 const { meli_item_id, ...sinItem } = context;
-const contextoConAlerta = { ...sinItem, publicacion: { publicacion: { id: 'MLA704095902' }, alertaPrecio } };
+const conAlertas = (...lista: unknown[]) => ({ ...sinItem, publicacion: { publicacion: { id: 'MLA704095902' }, alertas: lista } });
+const contextoConAlerta = conAlertas(alertaPrecio);
 
 test('con alerta: aunque el agente pida publicar y ML_RESPUESTA_PUBLICA, va a revisión y no a la integración', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
@@ -294,12 +300,12 @@ test('pregunta ya revisada: la alerta se guarda pero no se vincula a la respuest
   expect(alertas).toHaveBeenCalledWith(alertaPrecio, expect.objectContaining({ respuestaId: null }));
 });
 
-test('alerta null o inválida: no fuerza revisión ni guarda nada', async () => {
+test('lista vacía o solo alertas inválidas (sin titulo, detalle de precio mal): no fuerza revisión ni guarda nada', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(respuestaIntegracion());
-  const nula = { ...contextoConAlerta, publicacion: { publicacion: { id: 'MLA1' }, alertaPrecio: null } };
-  const invalida = { ...contextoConAlerta, publicacion: { alertaPrecio: { ...alertaPrecio, caso: 'otro' } } };
-  for (const ctx of [nula, invalida]) {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => respuestaIntegracion());
+  const { titulo, ...sinTitulo } = alertaPrecio;
+  const casoMalo = { ...alertaPrecio, detalle: { ...alertaPrecio.detalle, caso: 'otro' } };
+  for (const ctx of [conAlertas(), conAlertas(sinTitulo), conAlertas(casoMalo)]) {
     const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false }, context: ctx });
     expect(r).toMatchObject({ enviadoComo: 'respuesta_publica' });
   }
@@ -307,11 +313,33 @@ test('alerta null o inválida: no fuerza revisión ni guarda nada', async () => 
   expect(registro).not.toHaveBeenCalled();
 });
 
-test('la alerta del payload no cuenta: solo la del contexto', async () => {
+test('lista con válidas e inválidas: se guardan solo las válidas y el envío sale bien', async () => {
+  mockChatwoot();
+  const { titulo, ...sinTitulo } = alertaPrecio;
+  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false }, context: conAlertas(sinTitulo, alertaPrecio, 'basura', alertaSpam) });
+  expect(r).toMatchObject({ cwMessageId: 46816, registroId: 'fila-1', enviadoComo: 'nota_privada' });
+  expect(alertas.mock.calls.map((c) => c[0])).toEqual([alertaPrecio, alertaSpam]);
+  for (const [, origen] of alertas.mock.calls) expect(origen).toMatchObject({ respuestaId: 'fila-1', cwMessageId: 46816 });
+});
+
+test('si falla una alerta, las otras se guardan igual', async () => {
+  mockChatwoot();
+  alertas.mockRejectedValueOnce(new Error('base caída'));
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false }, context: conAlertas(alertaPrecio, alertaSpam) });
+  expect(r).toMatchObject({ cwMessageId: 46816, registroId: 'fila-1' });
+  expect(alertas).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledTimes(1);
+});
+
+test('alertaPrecio, context.alertas y el payload no cuentan', async () => {
   setEnv({ ML_RESPUESTA_PUBLICA: true, ML_API_TOKEN: 'tok-ml' });
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(respuestaIntegracion());
-  const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false, alertaPrecio }, context });
-  expect(r).toMatchObject({ enviadoComo: 'respuesta_publica' });
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => respuestaIntegracion());
+  const viejo = { ...sinItem, publicacion: { alertaPrecio: { tipo: 'precio', urgente: false, ...alertaPrecio.detalle } } };
+  for (const ctx of [viejo, { ...context, alertas: [alertaPrecio] }, context]) {
+    const r = await enviarRespuesta.ejecutar({ payload: { respuesta: 'Sí', revision: false, alertas: [alertaPrecio] }, context: ctx });
+    expect(r).toMatchObject({ enviadoComo: 'respuesta_publica' });
+  }
   expect(alertas).not.toHaveBeenCalled();
 });
 

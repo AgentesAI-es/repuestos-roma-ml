@@ -79,8 +79,8 @@ const MIGRACIONES: { nombre: string; sql: string }[] = [
   {
     nombre: '0004_alerta',
     sql: `
-      -- Alertas que manda Repuestos Roma API en el contexto (ver src/lib/alertas.ts).
-      -- Hoy solo 'precio'; tipo es texto para sumar otros (spam, prompt injection) sin migrar.
+      -- Alertas que manda la API de contexto del cliente (ver src/lib/alertas.ts).
+      -- tipo es texto: se suman tipos (spam, prompt injection) sin migrar.
       CREATE TYPE estado_alerta AS ENUM ('pendiente', 'resuelta', 'descartada');
 
       CREATE TABLE alerta (
@@ -89,6 +89,9 @@ const MIGRACIONES: { nombre: string; sql: string }[] = [
         -- La última vez que se repitió (null si nunca).
         actualizado_en     timestamptz,
         tipo               text NOT NULL,
+        titulo             text NOT NULL,
+        -- La arma quien manda la alerta; null = no se deduplica.
+        clave              text,
         status             estado_alerta NOT NULL DEFAULT 'pendiente',
         -- Lo decide la API (para destacarla y ordenarla); se pisa con la última.
         urgente            boolean NOT NULL DEFAULT false,
@@ -96,19 +99,25 @@ const MIGRACIONES: { nombre: string; sql: string }[] = [
         -- La última pregunta que la disparó.
         question_id        varchar(20),
         meli_connection_id integer,
-        -- Lo que mandó la API, tal cual (importes en ARS con hasta 2 decimales).
+        -- Lo que mandó la API (en precio, importes en ARS con hasta 2 decimales).
         detalle            jsonb NOT NULL,
         ocurrencias        integer NOT NULL DEFAULT 1,
         resuelto_por       text,
         resuelto_en        timestamptz
       );
 
-      -- Una sola pendiente por tipo y publicación: las repetidas la actualizan.
-      CREATE UNIQUE INDEX alerta_pendiente_unica ON alerta (tipo, publicacion_id) WHERE status = 'pendiente';
+      -- Una sola pendiente por tipo y clave: las repetidas la actualizan.
+      CREATE UNIQUE INDEX alerta_pendiente_unica ON alerta (tipo, clave) WHERE status = 'pendiente';
       CREATE INDEX alerta_cuenta_status_idx ON alerta (meli_connection_id, status, urgente DESC, creado_en DESC);
 
-      -- La alerta que trajo la respuesta (null = ninguna).
-      ALTER TABLE respuesta_agente ADD COLUMN alerta_id uuid REFERENCES alerta (id) ON DELETE SET NULL;
+      -- Las alertas que trajo cada respuesta.
+      CREATE TABLE respuesta_alerta (
+        respuesta_id uuid NOT NULL REFERENCES respuesta_agente (id) ON DELETE CASCADE,
+        alerta_id    uuid NOT NULL REFERENCES alerta (id) ON DELETE CASCADE,
+        creado_en    timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (respuesta_id, alerta_id)
+      );
+      CREATE INDEX respuesta_alerta_alerta_idx ON respuesta_alerta (alerta_id);
     `,
   },
 ];

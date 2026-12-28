@@ -2,7 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import { connectionName, resolveConnectionId } from '../lib/accounts';
 import {
-  ETIQUETA_CASO,
+  entradasDetalle,
   ETIQUETA_STATUS_ALERTA,
   formatDiferencia,
   formatDiferenciaPct,
@@ -156,13 +156,14 @@ const volver = hrefWith({});
 
       <ul class="lista">
         {filas.map((f) => {
-          const d = leerDetalle(f.detalle);
+          const d = f.tipo === 'precio' ? leerDetalle(f.detalle) : null;
+          const entradas = d ? [] : entradasDetalle(f.detalle);
           const cuenta = cuentaDe(f.meliConnectionId);
           return (
             <li class:list={['card', 'item', { urgente: f.urgente }]}>
               <div class="meta">
                 {f.urgente && <span class="badge badge-error">Urgente</span>}
-                <strong>{d.caso ? ETIQUETA_CASO[d.caso] : 'Alerta de precio'}</strong>
+                <strong>{f.titulo}</strong>
                 <span class="muted">{f.publicacionId ?? 'Sin publicación'}</span>
                 {todas && cuenta && <span class="muted">{connectionName(cuenta)}</span>}
                 {status === 'todas' && f.status === 'pendiente' && <span class="badge badge-warning">Pendiente</span>}
@@ -171,16 +172,23 @@ const volver = hrefWith({});
                 )}
               </div>
 
-              <dl class="precios">
-                <div><dt>Precio en ML</dt><dd>{formatImporte(d.precioMl)}</dd></div>
-                <div><dt>Precio ERP{d.listaCodigo && ` (lista ${d.listaCodigo})`}</dt><dd>{formatImporte(d.precioErp)}</dd></div>
-                <div>
-                  <dt>Seguro</dt>
-                  <dd>{d.seguro ? `${d.seguro.codigo} · ${formatImporte(d.seguro.importe)}` : d.seguro === null ? 'sin seguro' : '—'}</dd>
-                </div>
-                <div><dt>Precio esperado</dt><dd>{formatImporte(d.precioEsperado)}</dd></div>
-                <div><dt>Diferencia</dt><dd>{formatDiferencia(d.diferencia)} ({formatDiferenciaPct(d.diferenciaPct)})</dd></div>
-              </dl>
+              {d && (
+                <dl class="datos">
+                  <div><dt>Precio en ML</dt><dd>{formatImporte(d.precioMl)}</dd></div>
+                  <div><dt>Precio ERP{d.listaCodigo && ` (lista ${d.listaCodigo})`}</dt><dd>{formatImporte(d.precioErp)}</dd></div>
+                  <div>
+                    <dt>Seguro</dt>
+                    <dd>{d.seguro ? `${d.seguro.codigo} · ${formatImporte(d.seguro.importe)}` : d.seguro === null ? 'sin seguro' : '—'}</dd>
+                  </div>
+                  <div><dt>Precio esperado</dt><dd>{formatImporte(d.precioEsperado)}</dd></div>
+                  <div><dt>Diferencia</dt><dd>{formatDiferencia(d.diferencia)} ({formatDiferenciaPct(d.diferenciaPct)})</dd></div>
+                </dl>
+              )}
+              {entradas.length > 0 && (
+                <dl class="datos">
+                  {entradas.map(([clave, valor]) => <div><dt>{clave}</dt><dd>{valor}</dd></div>)}
+                </dl>
+              )}
 
               <div class="pie">
                 <span class="muted">
@@ -228,9 +236,9 @@ const volver = hrefWith({});
   .item { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
   .item.urgente { border-color: var(--no); border-left-width: 4px; }
   .meta { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; font-size: 14px; }
-  .precios { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0; }
-  .precios dt { font-size: 12px; color: var(--text-muted); }
-  .precios dd { margin: 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0; }
+  .datos dt { font-size: 12px; color: var(--text-muted); }
+  .datos dd { overflow-wrap: anywhere; margin: 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
   .pie { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
   .acciones { display: flex; gap: 6px; margin: 0; }
 </style>

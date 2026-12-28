@@ -6,7 +6,7 @@ import { getArticuloDePublicacion, type ResultadoArticulo } from '../../lib/serv
 import { ApiError, getBuyerHistory, getConnections, getQuestion } from '../../lib/ml-api';
 import { connectionName } from '../../lib/accounts';
 import { agentStatusOf, getAgentResponses, type AgentResponseMap } from '../../lib/agent-responses';
-import { ETIQUETA_CASO, formatDiferencia, formatDiferenciaPct, formatImporte, leerDetalle } from '../../lib/alertas';
+import { formatDiferencia, formatDiferenciaPct, formatImporte, leerDetalle } from '../../lib/alertas';
 import { alertasPorIds, type FilaAlerta } from '../../lib/server/alertas-db';
 import { conversacion } from '../../lib/historial';
 import { formatDate } from '../../lib/format';
@@ -58,10 +58,10 @@ const agentMap: AgentResponseMap = agentResult.status === 'fulfilled' ? agentRes
 const historyAgentMap: AgentResponseMap = history?.length ? await getAgentResponses(history.map((h) => h.id)) : new Map();
 const items = q ? conversacion(q, history, new Map([...historyAgentMap, ...agentMap])) : [];
 const agentStatus = q ? agentStatusOf(agentMap, q) : 'sin_responder';
-// El aviso de alerta en cada respuesta que la trajo. Si la base falla, el detalle sale sin él.
+// El aviso de alertas en cada respuesta que las trajo. Si la base falla, el detalle sale sin él.
 const alertas = new Map<string, FilaAlerta>();
 try {
-  const ids = items.flatMap((i) => (i.agent?.alertaId ? [i.agent.alertaId] : []));
+  const ids = items.flatMap((i) => i.agent?.alertaIds ?? []);
   for (const a of await alertasPorIds(ids)) alertas.set(a.id, a);
 } catch (err) {
   console.error('[pregunta] alertas', err);
@@ -142,8 +142,7 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
             <ol class="conv" aria-label="Preguntas de este cliente en esta publicación">
               {items.map(({ question: h, estado, accionable, agent }) => {
                 const aqui = h.id === q.id;
-                const alerta = agent?.alertaId ? alertas.get(agent.alertaId) : undefined;
-                const precio = alerta && leerDetalle(alerta.detalle);
+                const avisos = (agent?.alertaIds ?? []).flatMap((id) => alertas.get(id) ?? []);
                 return (
                   <li class:list={['conv-item', { accionable, aqui }]} id={`q-${h.id}`} data-qid={h.id}>
                     <div class="msg buyer-msg">
@@ -177,17 +176,22 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
                       </div>
                     )}
 
-                    {alerta && precio && (
-                      <p class:list={['aviso-alerta', { urgente: alerta.urgente }]} role="note">
-                        <strong>⚠ {alerta.urgente ? 'Alerta de precio urgente' : 'Alerta de precio'}{precio.caso && `: ${ETIQUETA_CASO[precio.caso]}`}</strong>
-                        {alerta.status !== 'pendiente' && ` (${alerta.status})`}
-                        <span>
-                          Precio en ML {formatImporte(precio.precioMl)} · esperado {formatImporte(precio.precioEsperado)} · diferencia{' '}
-                          {formatDiferencia(precio.diferencia)} ({formatDiferenciaPct(precio.diferenciaPct)})
-                        </span>
-                        <a href={alertasHref} target={embed ? '_top' : undefined}>Ver alertas</a>
-                      </p>
-                    )}
+                    {avisos.map((alerta) => {
+                      const precio = alerta.tipo === 'precio' ? leerDetalle(alerta.detalle) : null;
+                      return (
+                        <p class:list={['aviso-alerta', { urgente: alerta.urgente }]} role="note">
+                          <strong>⚠ {alerta.urgente ? 'Alerta urgente' : 'Alerta'}: {alerta.titulo}</strong>
+                          {alerta.status !== 'pendiente' && ` (${alerta.status})`}
+                          {precio && (
+                            <span>
+                              Precio en ML {formatImporte(precio.precioMl)} · esperado {formatImporte(precio.precioEsperado)} · diferencia{' '}
+                              {formatDiferencia(precio.diferencia)} ({formatDiferenciaPct(precio.diferenciaPct)})
+                            </span>
+                          )}
+                          <a href={alertasHref} target={embed ? '_top' : undefined}>Ver alertas</a>
+                        </p>
+                      );
+                    })}
 
                     {h.id === errorQid && respuestaOk && (
                       <p class="system ok" role="status">
