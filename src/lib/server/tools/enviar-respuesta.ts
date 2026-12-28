@@ -3,6 +3,8 @@ import { CHATWOOT_BOT_TOKEN, FORZAR_REVISION, ML_RESPUESTA_PUBLICA } from 'astro
 import { enviarMensaje } from '../chatwoot';
 import { HttpError, publicarEnML } from '../errors';
 import { extraerPublicacionId, parsearQuestionId, registrarEnvio, type ResultadoRegistro } from '../revision';
+import { registrarAlerta } from '../alertas';
+import { leerAlertaPrecio } from '../../alertas';
 import type { Tool } from './index';
 
 /** Los LLM a veces mandan el booleano como texto. */
@@ -71,13 +73,18 @@ const enteroOpcional = (v: unknown) => {
  * cuando quedó en una nota.
  *
  * Con `FORZAR_REVISION` todo va a revisión, sin importar lo que mande el agente.
+ *
+ * Con una alerta de precio en el contexto (`context.publicacion.alertaPrecio`,
+ * ver `lib/alertas.ts`) también va a revisión y la alerta se guarda. El agente
+ * no se entera: el resultado es el mismo que con `FORZAR_REVISION`.
  */
 export const enviarRespuesta: Tool = {
   descripcion:
     'Publica la respuesta del agente en Mercado Libre por la integración, o la deja como nota privada en Chatwoot si pide revisión o las respuestas públicas están desactivadas.',
   async ejecutar({ payload, context }) {
     const { respuesta, revision: pedida } = PayloadSchema.parse(payload);
-    const revision = pedida || FORZAR_REVISION;
+    const alerta = leerAlertaPrecio(context);
+    const revision = pedida || FORZAR_REVISION || alerta !== null;
     const { cw_account_id, cw_conversation_id, bot_key } = ContextSchema.parse(context);
 
     if (!revision && ML_RESPUESTA_PUBLICA) {
@@ -122,21 +129,39 @@ export const enviarRespuesta: Tool = {
     // falla: el mensaje ya está en Chatwoot y un error haría que el agente
     // reintente y lo mande dos veces.
     let registro: ResultadoRegistro | null = null;
+    const questionId = parsearQuestionId(context.question_id);
+    const publicacionId = extraerPublicacionId(context);
+    const meliConnectionId = enteroOpcional(context.meli_connection_id);
     if (revision) {
       try {
         registro = await registrarEnvio({
-          questionId: parsearQuestionId(context.question_id),
-          publicacionId: extraerPublicacionId(context),
+          questionId,
+          publicacionId,
           respuestaPropuesta: respuesta,
           cwAccountId: cw_account_id,
           cwConversationId: cw_conversation_id,
           cwMessageId: id,
-          meliConnectionId: enteroOpcional(context.meli_connection_id),
-          // Lo que pidió el agente, no `revision`: con FORZAR_REVISION ésa es siempre true.
+          meliConnectionId,
+          // Lo que pidió el agente, no `revision`: con FORZAR_REVISION o una alerta ésa es siempre true.
           revisionPedida: pedida,
         });
       } catch (err) {
         console.error(`enviar_respuesta: mensaje ${id} enviado pero no registrado`, err);
+      }
+    }
+
+    // Después del registro (para vincular la respuesta si quedó pendiente) y sin
+    // tirar: guardar la alerta nunca frena el envío.
+    if (alerta) {
+      try {
+        await registrarAlerta(alerta, {
+          publicacionId,
+          questionId,
+          meliConnectionId,
+          respuestaId: registro && registro.resultado !== 'ya_resuelta' ? registro.id : null,
+        });
+      } catch (err) {
+        console.error(`enviar_respuesta: alerta de precio de ${publicacionId ?? 'publicación sin id'} no guardada`, err);
       }
     }
 

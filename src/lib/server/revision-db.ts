@@ -28,6 +28,8 @@ export interface FilaRevision {
   clasificacion?: Clasificacion | null;
   /** Solo complemento/contenido clasificados por el modelo. */
   motivo?: Motivo | null;
+  /** La alerta que trajo (migración 0004); null = ninguna. Opcional por los fixtures de otros tests. */
+  alertaId?: string | null;
 }
 
 const COLUMNAS = `
@@ -38,7 +40,7 @@ const COLUMNAS = `
   cw_message_id AS "cwMessageId", meli_connection_id AS "meliConnectionId",
   revisado_por AS "revisadoPor", revisado_en AS "revisadoEn",
   revision_pedida AS "revisionPedida",
-  clasificacion, motivo`;
+  clasificacion, motivo, alerta_id::text AS "alertaId"`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

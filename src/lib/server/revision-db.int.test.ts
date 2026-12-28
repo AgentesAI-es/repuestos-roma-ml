@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { TEST_DATABASE_URL } from '../../../test/env';
 import type { NuevoEnvio } from './revision-db';
+import type { NuevaAlerta } from './alertas-db';
 
 vi.mock('astro:env/server', () => import('../../../test/env'));
 
@@ -16,6 +17,7 @@ const { registrarEnvio } = await import('./revision');
 const { estadisticasDeRevision, filasDeResultado, marcaDelAgente } = await import('./estadisticas');
 const { normalizar } = await import('./mcp/busqueda');
 const { barrerSinClasificar, clasificarFila } = await import('./clasificador');
+const alertasRepo = await import('./alertas-db');
 
 const envio = (questionId: string | null, extra: Partial<NuevoEnvio> = {}): NuevoEnvio => ({
   questionId,
@@ -33,10 +35,12 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
   beforeAll(async () => {
     const sql = await db();
     await sql`DELETE FROM respuesta_agente`;
+    await sql`DELETE FROM alerta`;
   });
   afterAll(async () => {
     const sql = await db();
     await sql`DELETE FROM respuesta_agente`;
+    await sql`DELETE FROM alerta`;
     await sql.end();
   });
 
@@ -47,6 +51,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       '0001_respuesta_agente',
       '0002_revision_pedida',
       '0003_clasificacion',
+      '0004_alerta',
     ]);
   });
 
@@ -503,6 +508,110 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       await repo.guardarClasificacion(id, { clasificacion: 'contenido', motivo: 'falto_pedir_dato', confianza: 0.6, modelo: 'typesafe/jev-1.16' });
       expect(await clasificarFila(vieja)).toBe('ya_clasificada');
       expect((await repo.filaPorId(id))!.clasificacion).toBe('contenido');
+    });
+  });
+
+  describe('alertas (migración 0004)', () => {
+    const AL = 77;
+    const detalle = (diferencia: number) => ({
+      tipo: 'precio' as const,
+      caso: 'ml_mas_barato' as const,
+      urgente: false,
+      precioMl: 45089.09,
+      precioErp: 45089.09,
+      seguro: null,
+      precioEsperado: 45089.09 - diferencia,
+      diferencia,
+      diferenciaPct: -3.68,
+      listaCodigo: 'LM',
+    });
+    const nueva = (publicacionId: string | null, extra: Partial<NuevaAlerta> = {}): NuevaAlerta => ({
+      tipo: 'precio',
+      publicacionId,
+      questionId: '9301',
+      meliConnectionId: AL,
+      urgente: false,
+      detalle: detalle(-1500),
+      respuestaId: null,
+      ...extra,
+    });
+
+    test('crea una pendiente con ocurrencias 1 y el detalle tal cual (decimales incluidos)', async () => {
+      const { id, creada } = await alertasRepo.guardarAlerta(nueva('MLA-AL1'));
+      expect(creada).toBe(true);
+      const fila = await alertasRepo.alertaPorId(id);
+      expect(fila).toMatchObject({
+        tipo: 'precio', status: 'pendiente', publicacionId: 'MLA-AL1', questionId: '9301',
+        meliConnectionId: AL, urgente: false, ocurrencias: 1, actualizadoEn: null, resueltoPor: null, resueltoEn: null,
+      });
+      expect(fila!.detalle).toEqual(detalle(-1500));
+      expect(fila!.creadoEn).toBeInstanceOf(Date);
+    });
+
+    test('dedupe: otra con el mismo tipo y publicación pendiente actualiza la misma y suma ocurrencias', async () => {
+      const primera = await alertasRepo.guardarAlerta(nueva('MLA-AL2'));
+      const segunda = await alertasRepo.guardarAlerta(nueva('MLA-AL2', { questionId: '9302', urgente: true, detalle: detalle(-9000) }));
+      expect(segunda).toEqual({ id: primera.id, creada: false });
+      const fila = await alertasRepo.alertaPorId(primera.id);
+      expect(fila).toMatchObject({ questionId: '9302', urgente: true, ocurrencias: 2 });
+      expect(fila!.detalle).toEqual(detalle(-9000));
+      expect(fila!.actualizadoEn).toBeInstanceOf(Date);
+      const sql = await db();
+      const [{ n }] = await sql`SELECT count(*)::int AS n FROM alerta WHERE publicacion_id = 'MLA-AL2'`;
+      expect(n).toBe(1);
+    });
+
+    test('una resuelta que reaparece crea otra pendiente; la resuelta no se toca', async () => {
+      const { id } = await alertasRepo.guardarAlerta(nueva('MLA-AL3'));
+      const resuelta = await alertasRepo.cerrarPendiente(id, { status: 'resuelta', resueltoPor: 'Ana' });
+      expect(resuelta).toMatchObject({ status: 'resuelta', resueltoPor: 'Ana' });
+      expect(resuelta!.resueltoEn).toBeInstanceOf(Date);
+
+      const otra = await alertasRepo.guardarAlerta(nueva('MLA-AL3', { questionId: '9303' }));
+      expect(otra.creada).toBe(true);
+      expect(otra.id).not.toBe(id);
+      expect(await alertasRepo.alertaPorId(id)).toMatchObject({ status: 'resuelta', ocurrencias: 1, questionId: '9301' });
+    });
+
+    test('cerrarPendiente: solo una pendiente, una sola vez (la segunda devuelve null)', async () => {
+      const { id } = await alertasRepo.guardarAlerta(nueva('MLA-AL4'));
+      expect(await alertasRepo.cerrarPendiente(id, { status: 'descartada', resueltoPor: 'Ana' })).toMatchObject({ status: 'descartada' });
+      expect(await alertasRepo.cerrarPendiente(id, { status: 'resuelta', resueltoPor: 'Beto' })).toBeNull();
+      expect(await alertasRepo.alertaPorId(id)).toMatchObject({ status: 'descartada', resueltoPor: 'Ana' });
+      expect(await alertasRepo.alertaPorId('no-es-uuid')).toBeNull();
+    });
+
+    test('vincula la respuesta pendiente (alerta_id); una ya resuelta no se toca', async () => {
+      const { id: pendiente } = await registrarEnvio(envio('9311', { meliConnectionId: AL }));
+      const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL5', { respuestaId: pendiente }));
+      expect(await repo.filaPorId(pendiente)).toMatchObject({ alertaId });
+
+      const { id: resuelta } = await registrarEnvio(envio('9312', { meliConnectionId: AL }));
+      await repo.tomarPendiente(resuelta, { status: 'aprobado', texto: 'Sí', revisadoPor: 'Ana', revisadoEn: new Date() });
+      await alertasRepo.guardarAlerta(nueva('MLA-AL6', { respuestaId: resuelta }));
+      expect(await repo.filaPorId(resuelta)).toMatchObject({ alertaId: null });
+    });
+
+    test('listar: filtra por status y cuenta, urgentes primero, con total', async () => {
+      const CUENTA = 78;
+      const comun = await alertasRepo.guardarAlerta(nueva('MLA-L1', { meliConnectionId: CUENTA }));
+      const urgente = await alertasRepo.guardarAlerta(nueva('MLA-L2', { meliConnectionId: CUENTA, urgente: true }));
+      const cerrada = await alertasRepo.guardarAlerta(nueva('MLA-L3', { meliConnectionId: CUENTA }));
+      await alertasRepo.cerrarPendiente(cerrada.id, { status: 'resuelta', resueltoPor: 'Ana' });
+      await alertasRepo.guardarAlerta(nueva('MLA-L4', { meliConnectionId: CUENTA + 1 }));
+
+      const pendientes = await alertasRepo.listarAlertas({ statuses: ['pendiente'], meliConnectionId: CUENTA });
+      expect(pendientes.total).toBe(2);
+      expect(pendientes.filas.map((f) => f.id)).toEqual([urgente.id, comun.id]);
+
+      const todas = await alertasRepo.listarAlertas({ meliConnectionId: CUENTA });
+      expect(todas.total).toBe(3);
+      const pagina = await alertasRepo.listarAlertas({ meliConnectionId: CUENTA, limite: 1, offset: 1 });
+      expect(pagina).toMatchObject({ total: 3 });
+      expect(pagina.filas).toHaveLength(1);
+
+      const contadas = await alertasRepo.contarPendientes(CUENTA);
+      expect(contadas).toBe(2);
     });
   });
 });

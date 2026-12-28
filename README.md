@@ -176,6 +176,7 @@ x-api-key: {TOOL_API_KEY}
 - **Si la respuesta es pública** (el agente no pide revisión Y `ML_RESPUESTA_PUBLICA=true`) se publica en Mercado Libre por la integración (`POST /questions/{id}/answer`), con el `question_id` y el `meli_connection_id` del contexto; no pasa por Chatwoot ni hace falta su token. Si falta alguno, responde 422 `SIN_PREGUNTA_ML` y no publica (no cae a Chatwoot); `cwMessageId` es `null`. Publicar no se deshace ni se reintenta. **Si no** (pidió revisión, `FORZAR_REVISION` o `ML_RESPUESTA_PUBLICA` apagado), deja una nota privada en la conversación de Chatwoot. `enviadoComo` le dice al agente a dónde fue.
 - Con `revision: true` registra la propuesta en `respuesta_agente` (la nota lleva "⏳ Pendiente de revisión"; la tabla guarda el texto limpio). **Una fila por pregunta**: si el agente la vuelve a mandar pendiente, se pisa; si ya está resuelta, no se toca y se le avisa (`registro: "ya_resuelta"`). Es un solo `INSERT … ON CONFLICT … WHERE status = 'pendiente'`.
 - Registra después de enviar y sin fallar si el registro falla: el mensaje ya salió, y un error haría que el agente reintente y lo duplique.
+- **Alerta de precio.** Si el contexto trae `publicacion.alertaPrecio` (la manda Repuestos Roma API en `/contexto` solo cuando hay que alertar; null o ausente = no hay alerta), la respuesta va a revisión aunque el agente pida publicarla y la alerta se guarda en `alerta` (ver abajo). Se lee del contexto, nunca del payload, y se valida: una inválida cuenta como ausente. HM-ML no evalúa umbrales ni recalcula `urgente`. **El agente no se entera**: el resultado es el mismo que con `FORZAR_REVISION` (`revision_pedida` guarda igual lo que pidió). Se guarda después del registro y sin fallar si falla.
 - Respuestas: 200 `{ ok, tool, resultado }`; 400 con `detalles` por campo (el agente se corrige); 401 key inválida; 503 sin `TOOL_API_KEY`; 502 si falla Chatwoot.
 
 ## La cola de revisión (`respuesta_agente`)
@@ -192,7 +193,13 @@ status             pendiente -> aprobado | editado
 cw_account_id / cw_conversation_id / cw_message_id   la nota del agente en Chatwoot
 revision_pedida     lo que pidió el agente en enviar_respuesta, antes de FORZAR_REVISION: true = a revisar, false = lista para publicar; null = sin dato (filas anteriores a la migración 0002, sin backfill). Se pisa mientras la fila está pendiente
 revisado_por / revisado_en / actualizado_en
+alerta_id           la alerta que trajo (migración 0004); null = ninguna
 ```
+
+### Alertas (`alerta`, migración 0004)
+
+Hoy solo `tipo = 'precio'` (el precio en ML no coincide con el esperado del ERP, `src/lib/alertas.ts`). `detalle` guarda lo que mandó la API tal cual (`caso`, `precioMl`, `precioErp`, `seguro`, `precioEsperado`, `diferencia`, `diferenciaPct`, `listaCodigo`; importes en ARS con hasta 2 decimales). **Una sola pendiente por tipo y publicación** (índice único parcial): si se repite, se actualiza (`detalle`, `urgente`, la última `question_id`, `actualizado_en`) y suma `ocurrencias`; una vez resuelta o descartada, la próxima crea otra. La respuesta que la trajo se vincula (`respuesta_agente.alerta_id`) solo si sigue pendiente. Status: `pendiente -> resuelta | descartada`, lo cierra una persona; no bloquea aprobar la respuesta.
+
 
 La tabla solo tiene lo que el agente mandó **pidiendo revisión**. El panel muestra tres estados por pregunta:
 
