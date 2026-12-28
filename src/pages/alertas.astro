@@ -30,7 +30,8 @@ const TABS: { id: StatusAlerta | 'todas'; label: string }[] = [
   { id: 'todas', label: 'Todas' },
 ];
 const status = TABS.find((t) => t.id === params.get('status'))?.id ?? 'pendiente';
-const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
+// Acotada: un número enorme a mano no puede llegar a Postgres como offset (bigint).
+const page = Math.min(100_000, Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1));
 
 let connections: Connection[] = [];
 let connectionId: number | undefined;

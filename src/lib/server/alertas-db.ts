@@ -76,9 +76,17 @@ export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; cread
         actualizado_en = now()
       RETURNING id::text AS id, (xmax = 0) AS creada`;
     if (a.respuestaId && a.cwMessageId) {
-      await tx`
-        UPDATE respuesta_agente SET alerta_id = ${fila!.id}
-        WHERE id = ${a.respuestaId} AND status = 'pendiente' AND cw_message_id = ${a.cwMessageId}`;
+      // En un savepoint: si el link falla (p. ej. el lock_timeout porque alguien
+      // está tocando la respuesta), la alerta se guarda igual, sin link.
+      try {
+        await tx.savepoint(
+          (sp) => sp`
+            UPDATE respuesta_agente SET alerta_id = ${fila!.id}
+            WHERE id = ${a.respuestaId} AND status = 'pendiente' AND cw_message_id = ${a.cwMessageId}`,
+        );
+      } catch (err) {
+        console.error(`alerta ${fila!.id}: guardada, pero no se pudo vincular a la respuesta ${a.respuestaId}`, err);
+      }
     }
     return fila!;
   }) as Promise<{ id: string; creada: boolean }>;

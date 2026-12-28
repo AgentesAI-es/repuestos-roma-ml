@@ -614,6 +614,27 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       expect((await alertasRepo.alertasPorIds([id.toUpperCase(), 'basura'])).map((f) => f.id)).toEqual([id]);
     });
 
+    test('si el link espera un lock, la alerta se guarda igual (sin link) y los timeouts no quedan en el pool', async () => {
+      const sql = await db();
+      const { id } = await registrarEnvio(envio('9331', { meliConnectionId: AL, cwMessageId: 700 }));
+      const lock = await sql.reserve();
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      let alertaId = '';
+      try {
+        await lock`BEGIN`;
+        await lock`SELECT 1 FROM respuesta_agente WHERE id = ${id} FOR UPDATE`;
+        ({ id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-LOCK', { respuestaId: id, cwMessageId: 700 })));
+      } finally {
+        await lock`ROLLBACK`;
+        lock.release();
+        error.mockRestore();
+      }
+      expect(await alertasRepo.alertaPorId(alertaId)).toMatchObject({ publicacionId: 'MLA-LOCK', status: 'pendiente' });
+      expect(await repo.filaPorId(id)).toMatchObject({ alertaId: null });
+      const valores = await Promise.all(Array.from({ length: 10 }, () => sql`SELECT current_setting('lock_timeout') AS l, pg_sleep(0.02)`));
+      expect(new Set(valores.map((v) => v[0]!.l))).toEqual(new Set(['0']));
+    }, 20000);
+
     test('dedupe concurrente: una sola pendiente y ocurrencias = N', async () => {
       const res = await Promise.all(Array.from({ length: 10 }, () => alertasRepo.guardarAlerta(nueva('MLA-CC'))));
       expect(res.filter((r) => r.creada)).toHaveLength(1);
