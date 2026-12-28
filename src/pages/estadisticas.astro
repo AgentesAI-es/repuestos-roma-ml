@@ -27,6 +27,7 @@ import { getConnections } from '../lib/ml-api';
 import { dbConfigurada } from '../lib/server/db';
 import { estadisticasDeRevision, filasDeResultado } from '../lib/server/estadisticas';
 import type { Connection } from '../lib/types';
+import { SESSION_COOKIE, esAdmin } from '../lib/auth';
 
 /**
  * Las respuestas del agente que revisó una persona, por día: aprobadas tal cual
@@ -37,7 +38,15 @@ import type { Connection } from '../lib/types';
  * filtro), sobre la fecha de revisión. Las pendientes son las propuestas que siguen
  * sin revisar y se pusieron (`creado_en`, día AR) dentro del mismo rango: así
  * Todas = Pendientes + Revisadas cierra.
+ *
+ * Solo para administradores (ver `esAdmin`): al resto, 403 aunque escriba la URL.
  */
+if (!(await esAdmin(Astro.request, Astro.cookies.get(SESSION_COOKIE)?.value))) {
+  return new Response('Las estadísticas son solo para administradores.', {
+    status: 403,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
 const params = Astro.url.searchParams;
 const { from, to } = rangoDeParametros(params);
 

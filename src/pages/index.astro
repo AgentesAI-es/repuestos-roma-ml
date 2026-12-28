@@ -17,6 +17,7 @@ import {
   type Tab,
 } from '../lib/agent-responses';
 import { contarPendientes } from '../lib/server/alertas-db';
+import { SESSION_COOKIE, esAdmin } from '../lib/auth';
 import { puntajeBusqueda } from '../lib/buscador';
 import { normalizar } from '../lib/server/mcp/busqueda';
 import { dayToIso, formatTotal, rangoDeParametros } from '../lib/format';
@@ -24,6 +25,8 @@ import type { AgentResponse, Connection, QuestionListItem } from '../lib/types';
 
 const PAGE_SIZE = 50;
 const params = Astro.url.searchParams;
+// Las estadísticas son solo para administradores (la página también lo valida).
+const admin = await esAdmin(Astro.request, Astro.cookies.get(SESSION_COOKIE)?.value);
 
 /**
  * Las pestañas son el único filtro de estado, ordenadas por cuánta atención
@@ -288,9 +291,11 @@ const returnTo = hrefWith({});
       <a href={hrefWith({ actualizar: 1 })} class="btn btn-sm btn-outline refresh" data-loading="Actualizando…" aria-label="Actualizar preguntas">
         <span aria-hidden="true">↻</span><span class="refresh-label">Actualizar</span>
       </a>
-      <a href={`/estadisticas?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`} class="btn btn-sm btn-outline" title="Respuestas del agente aprobadas y editadas por día">
-        Estadísticas
-      </a>
+      {admin && (
+        <a href={`/estadisticas?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`} class="btn btn-sm btn-outline" title="Respuestas del agente aprobadas y editadas por día">
+          Estadísticas
+        </a>
+      )}
       <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="btn btn-sm btn-outline" title="Alertas">
         Alertas
         {alertasPendientes > 0 && <span class="tab-count" title={`${alertasPendientes} pendientes`}>{alertasPendientes}</span>}

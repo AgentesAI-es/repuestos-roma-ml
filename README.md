@@ -123,10 +123,12 @@ El token de ML nunca llega al navegador: todas las llamadas se hacen desde el se
 El panel se agrega como sección custom del sidebar de Chatwoot (Configuración → Custom sidebar sections, URL = dominio del panel). Al cargar el iframe:
 
 1. Si no hay sesión, el panel muestra una página intermedia que le pide las credenciales a Chatwoot por `postMessage` (`CRM_AUTH_REQUEST` → `AUTH_TOKEN`), aceptando sólo mensajes con origen `CHATWOOT_URL`.
-2. El servidor valida el `api_access_token` del agente contra `GET {CHATWOOT_URL}/api/v1/profile` y comprueba que pertenezca a `CHATWOOT_ACCOUNT_ID`. El token no se guarda.
-3. Se crea una cookie firmada (`hmml_session`, 8 h, `SameSite=None; Partitioned`) y se recarga la página.
+2. El servidor valida el `api_access_token` del agente contra `GET {CHATWOOT_URL}/api/v1/profile` y comprueba que pertenezca a `CHATWOOT_ACCOUNT_ID`. El token no se guarda. Del perfil toma el nombre y el **rol del agente en esa cuenta** (`accounts[].role` de `CHATWOOT_ACCOUNT_ID`, no el `role` de la cuenta activa): `administrator` o, cualquier otro valor, agente.
+3. Se crea una cookie firmada (`hmml_session`, 8 h, `SameSite=None; Partitioned`) con id, nombre y rol, y se recarga la página.
 
 Abierto fuera de Chatwoot, redirige a `/login` (Basic Auth) si está configurado. El panel sólo se puede embeber desde `CHATWOOT_URL` (`frame-ancestors`).
+
+**Solo administradores.** Las estadísticas (el botón de la bandeja y `/estadisticas`, que responde 403 al resto aunque se escriba la URL) son para administradores: un agente de Chatwoot con rol `administrator` en la cuenta, el usuario del Basic Auth del panel (acceso de dueño) o cualquiera si el panel no tiene ningún acceso configurado. Una sesión de antes de guardar el rol cuenta como agente hasta volver a entrar. Alertas y el resto del panel, para todos.
 
 ## Desarrollo
 
@@ -252,7 +254,7 @@ El detalle de la pregunta es una conversación: las preguntas anteriores del com
 
 ## Estadísticas (`/estadisticas`)
 
-Desde la bandeja, **Estadísticas** muestra, para el rango Desde/Hasta (15 días por defecto, "Quitar fechas" = todo, mismo rango que la bandeja):
+Solo para administradores (ver "Solo administradores" en Acceso desde Chatwoot). Desde la bandeja, **Estadísticas** muestra, para el rango Desde/Hasta (15 días por defecto, "Quitar fechas" = todo, mismo rango que la bandeja):
 
 1. **Árbol de tarjetas** (horizontal): **Todas** = **Pendientes** + **Revisadas**. Las pendientes son las propuestas que ML sigue teniendo sin responder y cuyo `creado_en` (día de Argentina) cae en el rango; las revisadas son aprobadas o editadas por `revisado_en`. Bajo Revisadas: **¿Requirió revisión? (marca del agente)** con **No** (`revision_pedida = false`) y **Sí** (`true`), y **Aprobación** con **Aprobadas directo** y **Editadas**. Cada nodo de marca y las Editadas se dividen en utilizables / no utilizables (cantidad y % de ese nodo, sobre las clasificadas; una nota chica avisa cuántas están sin clasificar o sin marca). Cada % dice de qué es ("de Todas", "de Revisadas", "% de las N …"); con denominador 0 se muestra "—". El **tiempo de revisión** (mediana y promedio de `creado_en` → `revisado_en`) es una línea chica bajo el título.
 2. **¿Puede publicar directo?**: gráfico de barras apiladas al 100 % (Chart.js, cargado solo en esta página) por día del rango, solo con las respuestas con revisión = "No" clasificadas: **utilizables** (verde) vs **no utilizables** (rojo), con n por día, "sin datos" en los días vacíos y la línea punteada de la meta del 90 %.
