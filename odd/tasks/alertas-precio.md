@@ -14,7 +14,7 @@ Branch: `feat/alertas-precio`. Contract agreed with the Repuestos Roma API sessi
 ## Tasks
 
 - **T1** — S1-S4 — inline — migration 0004, alert DB layer, read + save in enviar_respuesta, tests — Risk: item 1 (migration) — commit: 95d3c82 + follow-up 02f9550 ✅
-- **T2** — S5 — worker (context backstop) — /alertas view (filters status + cuenta, urgent first), resolve/discard action, notice on the answer — Risk: none — commit: pending
+- **T2** — S5 — worker (context backstop) — /alertas view (filters status + cuenta, urgent first), resolve/discard action, notice on the answer — Risk: none — commit: f953a24 ✅
 
 ## Log
 
@@ -24,3 +24,4 @@ Branch: `feat/alertas-precio`. Contract agreed with the Repuestos Roma API sessi
 - **L4** — Follow-up (agreed, separate step): segment stats and classification by `alerta_id`. Not in this feature.
 - **L5** — T1 evidence: RED 7 failing (missing modules) then GREEN; vitest 378/378 with a throwaway postgres:16 (int included); astro check 0 errors. Independent verify PASS S1-S4 (upgrade from 0001-0003 with rows, idempotent re-run, concurrent migration, 10 concurrent repeats -> one row ocurrencias 10, S3 bodies identical to FORZAR_REVISION). Native review review-2444753f6760ae93 (risk, resilience, reliability) approved and acknowledged; advisories R1-001/R3-001/R4-001 (stale alerta_id on a re-sent pending answer), R3-003 (uppercase UUID in batch lookup), R4-002 (lock wait after the note was sent) fixed in 02f9550 with regression tests; R3-002 (count and page in separate reads, same as listarRespuestas) left as is.
 - **L6** — Open advisories (not fixed): `context.publicacion` as a JSON string without `meli_item_id` reads the alert but `publicacion_id` stays null (no dedupe); only objects were observed (L2). With ML_RESPUESTA_PUBLICA on, an alert needs the Chatwoot token, as FORZAR_REVISION does. Slice: T1 is ~730 authored lines (tests and README included), above the ~400 advisory.
+- **L7** — T2 evidence (worker + parent): RED 4 then GREEN; vitest 393/393 with a throwaway postgres:16; astro check 0 errors (parent fixed 3 type errors in _alertas.test.ts); build OK. Worker rendered /alertas, the bandeja count/badge and the detail notice with astro dev against a scratch DB and a stubbed ML API; discard posted with curl (303, "Descartada por panel"). Not verified: real ML data, Chatwoot-embedded session, mobile widths, clicks in a real browser. Real API samples (MLA785831612, MLA826141402) added as fixtures. Card badge links to the Pendientes tab.
