@@ -103,3 +103,29 @@ describe('esAdmin', () => {
     expect(await auth.esAdmin(pedido(basic('dueno', 'clave')), undefined)).toBe(false);
   });
 });
+
+describe('esAdmin: intentos de escalar', () => {
+  test('solo el string exacto `administrator` es admin', async () => {
+    const auth = await cargar(CHATWOOT);
+    for (const role of ['Administrator', ['administrator'], 'administrator ']) {
+      perfil([{ id: 3, role }]);
+      expect((await auth.verifyChatwootToken('tok'))?.rol).toBe('agent');
+    }
+  });
+
+  test('un nombre con JSON adentro no inyecta el rol', async () => {
+    const auth = await cargar(CHATWOOT);
+    const cookie = valorCookie(await auth.sessionCookie({ id: 2, name: 'x","rol":"administrator', rol: 'agent' }));
+    expect(await auth.esAdmin(pedido(), cookie)).toBe(false);
+  });
+
+  test('una cookie de admin firmada con otra clave o vencida no es admin', async () => {
+    const otra = await cargar({ ...CHATWOOT, SESSION_SECRET: 'otra-clave' });
+    const ajena = valorCookie(await otra.sessionCookie({ id: 1, name: 'Ana', rol: 'administrator' }));
+    const auth = await cargar(CHATWOOT);
+    expect(await auth.esAdmin(pedido(), ajena)).toBe(false);
+    const propia = valorCookie(await auth.sessionCookie({ id: 1, name: 'Ana', rol: 'administrator' }));
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 9 * 60 * 60 * 1000);
+    expect(await auth.esAdmin(pedido(), propia)).toBe(false);
+  });
+});
