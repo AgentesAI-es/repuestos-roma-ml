@@ -56,13 +56,28 @@ export interface Alerta {
   detalle: Record<string, unknown>;
 }
 
-function leerAlerta(valor: unknown): Alerta | null {
+/** Qué campos fallaron, sin los valores (no se vuelca el detalle al log). */
+const motivoInvalida = (issues: z.core.$ZodIssue[], prefijo = '') =>
+  issues.map((i) => `${prefijo}${i.path.join('.') || '(alerta)'}: ${i.code}`).join(', ');
+
+/**
+ * Una alerta inválida se descarta pero deja un `console.error` con el índice, el
+ * tipo y el motivo: si no, un error de contrato del cliente haría que la
+ * respuesta se publique sin revisión y nadie se entere. Nunca frena el envío.
+ */
+function leerAlerta(valor: unknown, indice: number): Alerta | null {
+  const tipoCrudo = (valor as { tipo?: unknown } | null)?.tipo;
+  const tipo = typeof tipoCrudo === 'string' ? tipoCrudo.slice(0, 50) : 'desconocido';
+  const descartar = (motivo: string) => {
+    console.error(`alertas: ítem ${indice} descartado (tipo ${tipo}): ${motivo}`);
+    return null;
+  };
   const r = AlertaSchema.safeParse(valor);
-  if (!r.success) return null;
+  if (!r.success) return descartar(motivoInvalida(r.error.issues));
   let { detalle } = r.data;
   if (r.data.tipo === 'precio') {
     const precio = DetallePrecioSchema.safeParse(detalle);
-    if (!precio.success) return null;
+    if (!precio.success) return descartar(motivoInvalida(precio.error.issues, 'detalle.'));
     detalle = precio.data;
   }
   return { ...r.data, clave: r.data.clave ?? null, detalle };
@@ -79,8 +94,12 @@ export function leerAlertas(context: Record<string, unknown>): Alerta[] {
     }
   }
   const lista = (publicacion as { alertas?: unknown } | null | undefined)?.alertas;
-  if (!Array.isArray(lista)) return [];
-  return lista.map(leerAlerta).filter((a) => a !== null);
+  if (lista == null) return [];
+  if (!Array.isArray(lista)) {
+    console.error(`alertas: se esperaba una lista y llegó ${typeof lista}; no se lee ninguna`);
+    return [];
+  }
+  return lista.map((valor, i) => leerAlerta(valor, i)).filter((a) => a !== null);
 }
 
 const DetalleParcialSchema = z.object(

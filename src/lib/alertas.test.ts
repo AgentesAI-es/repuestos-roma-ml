@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { formatDiferencia, formatDiferenciaPct, formatImporte, entradasDetalle, leerAlertas, leerDetalle } from './alertas';
 
 const detalle = {
@@ -135,4 +135,35 @@ test('entradasDetalle: pares clave/valor como texto para los tipos sin vista pro
 test('la clave se guarda tal cual (sin recortar): claves distintas no se mezclan', () => {
   const [a] = leer({ ...alerta, clave: 'SKU-42 ' });
   expect(a!.clave).toBe('SKU-42 ');
+});
+
+test('un ítem inválido se descarta con console.error (índice, tipo y motivo), sin volcar el detalle', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const { titulo, ...sinTitulo } = alerta;
+    const precioMal = { ...alerta, detalle: { ...detalle, precioMl: 'SECRETO-123' } };
+    expect(leer(alerta, sinTitulo, precioMal)).toEqual([alerta]);
+    expect(error).toHaveBeenCalledTimes(2);
+    const [primero, segundo] = error.mock.calls.map((c) => c.join(' '));
+    expect(primero).toMatch(/ítem 1.*tipo precio.*titulo/);
+    expect(segundo).toMatch(/ítem 2.*tipo precio.*precioMl/);
+    expect(segundo).not.toContain('SECRETO-123');
+  } finally {
+    error.mockRestore();
+  }
+});
+
+test('alertas que no es lista se loguea; ausente o null no', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(leerAlertas(conPublicacion({ alertas: { tipo: 'precio' } }))).toEqual([]);
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockClear();
+    leerAlertas(conPublicacion({}));
+    leerAlertas(conPublicacion({ alertas: null }));
+    leerAlertas(conPublicacion({ alertas: [] }));
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    error.mockRestore();
+  }
 });
