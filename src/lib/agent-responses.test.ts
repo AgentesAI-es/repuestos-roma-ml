@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentStatusOf, enPestana, horaUltimaRespuesta, ordenarParaRevisar, tabDeParametro, type AgentResponseMap } from './agent-responses';
+import { agentStatusOf, enPestana, horaUltimaRespuesta, ordenarParaRevisar, serializar, tabDeParametro, type AgentResponseMap } from './agent-responses';
 import { dayToIso } from './format';
 import type { AgentResponse, QuestionListItem } from './types';
 
@@ -129,6 +129,16 @@ describe('pestaña Sin responder unificada', () => {
     expect(tabDeParametro('todas')).toBe('todas');
     expect(tabDeParametro('cualquiera')).toBe(null);
     expect(tabDeParametro(null)).toBe(null);
+  });
+});
+
+describe('serializar', () => {
+  const base = { id: 'a', creadoEn: new Date('2026-12-01T00:00:00Z'), revisadoEn: null };
+
+  it('pasa alertaIds; sin alertas queda vacío', () => {
+    expect(serializar({ ...base, alertaIds: ['al-1', 'al-2'] } as never).alertaIds).toEqual(['al-1', 'al-2']);
+    expect(serializar({ ...base, alertaIds: [] } as never).alertaIds).toEqual([]);
+    expect(serializar(base as never).alertaIds).toEqual([]);
   });
 });
 

@@ -135,6 +135,7 @@ export const serializar = (f: FilaRevision): AgentResponse => ({
   status: f.status,
   revisadoPor: f.revisadoPor,
   revisadoEn: f.revisadoEn?.toISOString() ?? null,
+  alertaIds: f.alertaIds ?? [],
 });
 
 export async function getAgentResponses(questionIds: number[]): Promise<AgentResponseMap> {

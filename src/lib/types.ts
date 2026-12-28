@@ -123,4 +123,6 @@ export interface AgentResponse {
   status: RevisionStatus;
   revisadoPor: string | null;
   revisadoEn: string | null;
+  /** Las alertas que trajo (`alerta.id`); vacío o ausente = ninguna. */
+  alertaIds?: string[];
 }

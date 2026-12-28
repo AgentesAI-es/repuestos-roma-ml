@@ -28,6 +28,8 @@ export interface FilaRevision {
   clasificacion?: Clasificacion | null;
   /** Solo complemento/contenido clasificados por el modelo. */
   motivo?: Motivo | null;
+  /** Las alertas que trajo (migración 0004). Opcional por los fixtures de otros tests. */
+  alertaIds?: string[];
 }
 
 const COLUMNAS = `
@@ -38,7 +40,11 @@ const COLUMNAS = `
   cw_message_id AS "cwMessageId", meli_connection_id AS "meliConnectionId",
   revisado_por AS "revisadoPor", revisado_en AS "revisadoEn",
   revision_pedida AS "revisionPedida",
-  clasificacion, motivo`;
+  clasificacion, motivo,
+  ARRAY(
+    SELECT ra.alerta_id::text FROM respuesta_alerta ra
+    WHERE ra.respuesta_id = respuesta_agente.id ORDER BY ra.creado_en, ra.alerta_id
+  ) AS "alertaIds"`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -58,29 +64,37 @@ export interface NuevoEnvio {
  * Un solo `INSERT ... ON CONFLICT ... WHERE status = 'pendiente'`: dos envíos
  * simultáneos de la misma pregunta no crean dos filas, y una ya resuelta no se
  * toca (no devuelve fila). `xmax = 0` distingue una insertada de una actualizada.
+ *
+ * La propuesta que reemplaza a una pendiente lleva alertas solo si las trajo
+ * (`enviar_respuesta` las vincula después): se borran los links anteriores. En
+ * una sentencia aparte, para ver los que se hayan confirmado mientras la
+ * actualización esperaba el lock de la fila.
  */
 export async function insertarOActualizarPendiente(e: NuevoEnvio): Promise<{ id: string; creada: boolean } | null> {
   const sql = await db();
-  const [fila] = await sql<{ id: string; creada: boolean }[]>`
-    INSERT INTO respuesta_agente (
-      question_id, publicacion_id, respuesta_propuesta,
-      cw_account_id, cw_conversation_id, cw_message_id, meli_connection_id, revision_pedida
-    ) VALUES (
-      ${e.questionId}, ${e.publicacionId}, ${e.respuestaPropuesta},
-      ${e.cwAccountId}, ${e.cwConversationId}, ${e.cwMessageId}, ${e.meliConnectionId}, ${e.revisionPedida}
-    )
-    ON CONFLICT (question_id) DO UPDATE SET
-      publicacion_id = EXCLUDED.publicacion_id,
-      respuesta_propuesta = EXCLUDED.respuesta_propuesta,
-      cw_account_id = EXCLUDED.cw_account_id,
-      cw_conversation_id = EXCLUDED.cw_conversation_id,
-      cw_message_id = EXCLUDED.cw_message_id,
-      meli_connection_id = EXCLUDED.meli_connection_id,
-      revision_pedida = EXCLUDED.revision_pedida,
-      actualizado_en = now()
-    WHERE respuesta_agente.status = 'pendiente'
-    RETURNING id::text AS id, (xmax = 0) AS creada`;
-  return fila ?? null;
+  return sql.begin(async (tx) => {
+    const [fila] = await tx<{ id: string; creada: boolean }[]>`
+      INSERT INTO respuesta_agente (
+        question_id, publicacion_id, respuesta_propuesta,
+        cw_account_id, cw_conversation_id, cw_message_id, meli_connection_id, revision_pedida
+      ) VALUES (
+        ${e.questionId}, ${e.publicacionId}, ${e.respuestaPropuesta},
+        ${e.cwAccountId}, ${e.cwConversationId}, ${e.cwMessageId}, ${e.meliConnectionId}, ${e.revisionPedida}
+      )
+      ON CONFLICT (question_id) DO UPDATE SET
+        publicacion_id = EXCLUDED.publicacion_id,
+        respuesta_propuesta = EXCLUDED.respuesta_propuesta,
+        cw_account_id = EXCLUDED.cw_account_id,
+        cw_conversation_id = EXCLUDED.cw_conversation_id,
+        cw_message_id = EXCLUDED.cw_message_id,
+        meli_connection_id = EXCLUDED.meli_connection_id,
+        revision_pedida = EXCLUDED.revision_pedida,
+        actualizado_en = now()
+      WHERE respuesta_agente.status = 'pendiente'
+      RETURNING id::text AS id, (xmax = 0) AS creada`;
+    if (fila && !fila.creada) await tx`DELETE FROM respuesta_alerta WHERE respuesta_id = ${fila.id}`;
+    return fila ?? null;
+  }) as Promise<{ id: string; creada: boolean } | null>;
 }
 
 export async function filaPorId(id: string): Promise<FilaRevision | null> {

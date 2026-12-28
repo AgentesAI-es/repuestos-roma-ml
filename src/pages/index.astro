@@ -16,6 +16,7 @@ import {
   tabDeParametro,
   type Tab,
 } from '../lib/agent-responses';
+import { contarPendientes } from '../lib/server/alertas-db';
 import { puntajeBusqueda } from '../lib/buscador';
 import { normalizar } from '../lib/server/mcp/busqueda';
 import { dayToIso, formatTotal, rangoDeParametros } from '../lib/format';
@@ -125,6 +126,9 @@ try {
   }
   console.error('[index]', err);
 }
+
+// Alertas pendientes para el link; si la base falla, la bandeja sale igual y sin número.
+const alertasPendientes = agentSource() === 'db' ? await contarPendientes(connectionId).catch(() => 0) : 0;
 
 const agentMap = await getAgentResponses(questions.map((q) => q.id));
 const visible = questions.filter((q) => enPestana(tab, agentMap, q));
@@ -286,6 +290,10 @@ const returnTo = hrefWith({});
       </a>
       <a href={`/estadisticas?${new URLSearchParams({ ...(connectionId ? { connection: String(connectionId) } : {}), from, to })}`} class="btn btn-sm btn-outline" title="Respuestas del agente aprobadas y editadas por día">
         Estadísticas
+      </a>
+      <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="btn btn-sm btn-outline" title="Alertas">
+        Alertas
+        {alertasPendientes > 0 && <span class="tab-count" title={`${alertasPendientes} pendientes`}>{alertasPendientes}</span>}
       </a>
     </form>
   </div>
