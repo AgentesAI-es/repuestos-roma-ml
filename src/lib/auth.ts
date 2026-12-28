@@ -28,14 +28,19 @@ const toBase64Url = (bytes: Uint8Array) =>
 const fromBase64Url = (text: string) =>
   Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
+/** Rol del agente en la cuenta de Chatwoot configurada. */
+export type Rol = 'administrator' | 'agent';
+
 export interface SessionUser {
   id: number;
   name: string;
+  /** Ausente en las sesiones de antes de guardar el rol: cuentan como `agent` hasta volver a entrar. */
+  rol?: Rol;
   exp: number;
 }
 
 /** Cookie firmada. SameSite=None + Partitioned para que funcione dentro del iframe de Chatwoot. */
-export async function sessionCookie(user: { id: number; name: string }): Promise<string> {
+export async function sessionCookie(user: { id: number; name: string; rol: Rol }): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
   const payload = toBase64Url(encoder.encode(JSON.stringify({ ...user, exp })));
   const signature = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey, encoder.encode(payload)));
@@ -61,7 +66,7 @@ export async function readSession(value: string | undefined): Promise<SessionUse
  * Valida el api_access_token del agente contra Chatwoot y comprueba que pertenezca a la cuenta configurada.
  * El token no se guarda: sólo se usa para esta consulta.
  */
-export async function verifyChatwootToken(token: string): Promise<{ id: number; name: string } | null> {
+export async function verifyChatwootToken(token: string): Promise<{ id: number; name: string; rol: Rol } | null> {
   if (!chatwootOrigin) return null;
 
   let res: Response;
@@ -79,10 +84,28 @@ export async function verifyChatwootToken(token: string): Promise<{ id: number; 
     id: number;
     name?: string;
     available_name?: string;
-    accounts?: { id: number }[];
+    accounts?: { id: number; role?: string }[];
   };
-  const belongs = profile.accounts?.some((account) => account.id === CHATWOOT_ACCOUNT_ID);
-  return belongs ? { id: profile.id, name: profile.available_name || profile.name || '' } : null;
+  // El rol es el de la cuenta configurada, no el `role` de arriba (el de la cuenta activa,
+  // que puede ser otra). Cualquier valor que no sea `administrator` cuenta como agente.
+  const cuenta = profile.accounts?.find((account) => account.id === CHATWOOT_ACCOUNT_ID);
+  if (!cuenta) return null;
+  const rol: Rol = cuenta.role === 'administrator' ? 'administrator' : 'agent';
+  return { id: profile.id, name: profile.available_name || profile.name || '', rol };
+}
+
+/**
+ * Si el pedido es de un administrador (lo que solo ve un admin, como las estadísticas):
+ * - panel sin ningún acceso configurado (abierto): sí;
+ * - Basic Auth del panel válido (DASHBOARD_USER, acceso de dueño fuera de Chatwoot): sí;
+ * - sesión de Chatwoot: solo con rol `administrator` en la cuenta configurada. Una sesión
+ *   sin rol (de antes de guardarlo) cuenta como agente hasta volver a entrar.
+ */
+export async function esAdmin(request: Request, cookie: string | undefined): Promise<boolean> {
+  if (!chatwootOrigin && !basicAuthEnabled) return true;
+  if (checkBasicAuth(request.headers.get('authorization'))) return true;
+  const sesion = await readSession(cookie);
+  return sesion?.rol === 'administrator';
 }
 
 export function checkBasicAuth(header: string | null): boolean {

@@ -1,0 +1,22 @@
+# Statistics only for admins
+
+Only Chatwoot administrators (and the panel's own Basic Auth user) can see the "Estadísticas" button and open `/estadisticas`; alerts stay visible to everyone.
+Branch: `feat/estadisticas-solo-admin` (from main 64a0e92).
+
+## Specs
+
+- **S1** — (user, verbatim): "Es posible permitir solo al admin ver el boton de estadisticas?" → the bandeja shows the "Estadísticas" link only to admins, and `/estadisticas` answers 403 to non-admins (hiding the button alone is not enough: the URL can be typed).
+- **S2** — Who is admin: a Chatwoot session whose role in the configured account (`CHATWOOT_ACCOUNT_ID`, from `GET /api/v1/profile` → `accounts[].role`) is `administrator`. User (verbatim): "1) correcto si esta fuera del panel y entro con api key es admin." → valid Basic Auth (DASHBOARD_USER/DASHBOARD_PASSWORD) is admin. A panel with no auth configured (open panel) is treated as admin (nobody could see stats otherwise).
+- **S3** — Existing sessions (user, verbatim): "2) Si , mejor , mientras tanto quedan como agente." → a session cookie without a role is treated as agent until the person signs in again.
+- **S4** — (user, verbatim): "3) Alertas para todos." → the Alertas link and `/alertas` stay visible to every authenticated user.
+
+## Tasks
+
+- **T1** — S1-S4 — inline — role in the session, admin check, hide link, 403 on /estadisticas, tests, README — Risk: item 2 (permissions) — commit: pending
+
+## Log
+
+- **L1** — User request (verbatim): "Listo excelente, ahora te queria consultar algo. Viste que nosotros tenemos el boton de estadisticas ? que alli pusiste de lado al de alertas. Y recordas que cuando un usuario responde una pregunta de alguna forma capturas su nombre. Es posible permitir solo al admin ver el boton de estadisticas? Osea vos recibias el campo solo del nombre o recibis status del usuario ?"
+- **L2** — Evidence: `verifyChatwootToken` (src/lib/auth.ts) reads `/api/v1/profile` and keeps only id and name; the session cookie stores `{ id, name, exp }`. Chatwoot's `_user.json.jbuilder` (develop) exposes `accounts[].role` per account (`administrator` / `agent`) and a top-level `role` of the *active* account; the per-account role of `CHATWOOT_ACCOUNT_ID` is the one to use.
+- **L3** — User decisions (verbatim): "1) correcto si esta fuera del panel y entro con api key es admin. 2) Si , mejor , mientras tanto quedan como agente. 3) Alertas para todos."
+- **L4** — T1 evidence: RED 10/11 (role missing, esAdmin missing) → GREEN 11/11 (src/lib/auth.test.ts); full vitest 369 passed (DB tests skipped), astro check 0 errors, build OK. Smoke on the built app (env -i, signed cookies with a known SESSION_SECRET, fake ML): admin session → /estadisticas 200 + link; agent session and role-less old session → 403 ("Las estadísticas son solo para administradores.") + no link, Alertas link present; Basic Auth → 200 + link; wrong Basic, forged cookie (other key) and no credentials → 401 from the middleware.
