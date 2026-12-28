@@ -112,6 +112,9 @@ const replyFormId = `responder-${q.id}`;
 
   <div class="side">
     <AgentBadge status={noPublicada ? 'sin_responder' : agentStatus} />
+    {agent?.alertaId && (
+      <a href={`/alertas${connectionId ? `?connection=${connectionId}` : ''}`} class="badge badge-warning alerta">⚠ Alerta de precio</a>
+    )}
     <div class="actions">
       {
         pending && marcadores.length > 0 && (
@@ -351,6 +354,7 @@ const replyFormId = `responder-${q.id}`;
   /* Estado, Aprobar y Editar en columna, los tres del mismo ancho (el del más ancho). */
   .side { display: flex; flex-direction: column; align-items: stretch; gap: 10px; min-width: 150px; }
   .side :global(.badge) { justify-content: center; }
+  .alerta { text-decoration: none; }
   .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .approve { margin: 0; }
   /* Sin ancho propio (`contain`): toma el de la columna (badge y "Editar") y baja de línea, en vez de estirarla. */

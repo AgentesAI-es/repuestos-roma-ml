@@ -198,7 +198,11 @@ alerta_id           la alerta que trajo (migración 0004); null = ninguna
 
 ### Alertas (`alerta`, migración 0004)
 
-Hoy solo `tipo = 'precio'` (el precio en ML no coincide con el esperado del ERP, `src/lib/alertas.ts`). `detalle` guarda lo que mandó la API tal cual (`caso`, `precioMl`, `precioErp`, `seguro`, `precioEsperado`, `diferencia`, `diferenciaPct`, `listaCodigo`; importes en ARS con hasta 2 decimales). **Una sola pendiente por tipo y publicación** (índice único parcial): si se repite, se actualiza (`detalle`, `urgente`, la última `question_id`, `actualizado_en`) y suma `ocurrencias`; una vez resuelta o descartada, la próxima crea otra. La respuesta que la trajo se vincula (`respuesta_agente.alerta_id`) solo si sigue pendiente. Status: `pendiente -> resuelta | descartada`, lo cierra una persona; no bloquea aprobar la respuesta.
+Hoy solo `tipo = 'precio'` (el precio en ML no coincide con el esperado del ERP, `src/lib/alertas.ts`). `detalle` guarda lo que mandó la API tal cual (`caso`, `precioMl`, `precioErp`, `seguro`, `precioEsperado`, `diferencia`, `diferenciaPct`, `listaCodigo`; importes en ARS con hasta 2 decimales). **Una sola pendiente por tipo y publicación** (índice único parcial): si se repite, se actualiza (`detalle`, `urgente`, la última `question_id`, `actualizado_en`) y suma `ocurrencias`; una vez resuelta o descartada, la próxima crea otra. La respuesta que la trajo se vincula (`respuesta_agente.alerta_id`) solo si sigue pendiente y es la de ese envío (mismo `cw_message_id`); un reenvío de la pregunta pendiente borra el link, y la propuesta nueva solo lleva alerta si la trajo. Status: `pendiente -> resuelta | descartada`, lo cierra una persona; no bloquea aprobar la respuesta.
+
+#### Vista `/alertas`
+
+Se entra desde la bandeja (**Alertas**, con el número de pendientes de la cuenta). Filtra por estado (`?status=pendiente` por defecto, `resuelta`, `descartada`, `todas`) y por cuenta (`?connection=<id>` o `todas`), de a 50, con las urgentes primero. Cada alerta muestra la publicación, el link a la pregunta, los precios (ML, ERP, seguro, esperado, diferencia) y cuántas preguntas la dispararon. En las pendientes, **Resuelta** o **Descartar** (`POST /api/alertas`) la cierran; queda quién y cuándo. La respuesta que trajo una alerta lleva un aviso: "⚠ Alerta de precio" en la card de la bandeja y, en el detalle, el caso con precio en ML, esperado y diferencia. El aviso no bloquea la aprobación.
 
 
 La tabla solo tiene lo que el agente mandó **pidiendo revisión**. El panel muestra tres estados por pregunta:

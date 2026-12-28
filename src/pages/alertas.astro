@@ -1,0 +1,235 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { connectionName, resolveConnectionId } from '../lib/accounts';
+import {
+  ETIQUETA_CASO,
+  ETIQUETA_STATUS_ALERTA,
+  formatDiferencia,
+  formatDiferenciaPct,
+  formatImporte,
+  leerDetalle,
+  STATUS_ALERTA,
+  type StatusAlerta,
+} from '../lib/alertas';
+import { formatDate, formatTotal } from '../lib/format';
+import { getConnections } from '../lib/ml-api';
+import { listarAlertas, type FilaAlerta } from '../lib/server/alertas-db';
+import { dbConfigurada } from '../lib/server/db';
+import type { Connection } from '../lib/types';
+
+/**
+ * Las alertas de la tabla `alerta`, con filtro por estado y cuenta. Las urgentes
+ * vienen primero. Las pendientes las cierra una persona (`POST /api/alertas`);
+ * cerrar una no toca la respuesta.
+ */
+const PAGE_SIZE = 50;
+const params = Astro.url.searchParams;
+
+const TABS: { id: StatusAlerta | 'todas'; label: string }[] = [
+  ...STATUS_ALERTA.map((id) => ({ id, label: ETIQUETA_STATUS_ALERTA[id] })),
+  { id: 'todas', label: 'Todas' },
+];
+const status = TABS.find((t) => t.id === params.get('status'))?.id ?? 'pendiente';
+const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
+
+let connections: Connection[] = [];
+let connectionId: number | undefined;
+// `?connection=todas`: las de todas las cuentas (solo con más de una).
+let todas = false;
+let filas: FilaAlerta[] = [];
+let total = 0;
+let cargado = false;
+let error: string | null = null;
+const sinBase = !dbConfigurada();
+
+try {
+  connections = (await getConnections()).connections;
+  todas = params.get('connection') === 'todas' && connections.length > 1;
+  connectionId = resolveConnectionId(connections, todas ? undefined : Number(params.get('connection')));
+  if (connectionId && !sinBase) {
+    ({ filas, total } = await listarAlertas({
+      statuses: status === 'todas' ? undefined : [status],
+      meliConnectionId: todas ? undefined : connectionId,
+      limite: PAGE_SIZE,
+      offset: (page - 1) * PAGE_SIZE,
+    }));
+    cargado = true;
+  }
+} catch (err) {
+  console.error('[alertas]', err);
+  error = err instanceof Error ? err.message : String(err);
+}
+
+const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+function hrefWith(changes: Record<string, string | number | null>) {
+  const u = new URL(Astro.url);
+  for (const k of ['alerta', 'alerta_error']) u.searchParams.delete(k);
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === null) u.searchParams.delete(k);
+    else u.searchParams.set(k, String(v));
+  }
+  return `${u.pathname}${u.search}`;
+}
+
+// Al cerrar la última de la última página, esa página deja de existir.
+if (cargado && page > totalPages) {
+  const u = new URL(Astro.url);
+  u.searchParams.set('page', String(totalPages));
+  return Astro.redirect(`${u.pathname}${u.search}`);
+}
+
+const alertaOk = params.get('alerta');
+const alertaError = params.get('alerta_error');
+const bandejaHref = connectionId && !todas ? `/?connection=${connectionId}` : '/';
+const cuentaDe = (id: number | null) => connections.find((c) => c.id === id);
+const volver = hrefWith({});
+---
+
+<Layout title="Alertas" connectionId={todas ? undefined : connectionId} accounts={false}>
+  <div class="head">
+    <h1>Alertas</h1>
+    <a href={bandejaHref} class="btn btn-sm btn-ghost">← Bandeja</a>
+  </div>
+
+  {error && (
+    <div class="alert alert-error" role="alert">
+      <strong>No se pudieron cargar las alertas.</strong> {error}
+    </div>
+  )}
+  {sinBase && (
+    <div class="alert alert-info">Sin base de revisión configurada (<code>DATABASE_URL</code>): no hay alertas.</div>
+  )}
+  {!error && !connectionId && <div class="alert alert-info">No hay cuentas de Mercado Libre conectadas.</div>}
+
+  {alertaOk === 'resuelta' && <div class="alert alert-success" role="status">Alerta resuelta.</div>}
+  {alertaOk === 'descartada' && <div class="alert alert-success" role="status">Alerta descartada.</div>}
+  {alertaError && (
+    <div class="alert alert-error" role="alert">
+      <strong>No se pudo cerrar la alerta.</strong> {alertaError}
+    </div>
+  )}
+
+  <div class="toolbar">
+    <nav class="filtros" aria-label="Filtrar por estado">
+      {TABS.map((t) => (
+        <a
+          href={hrefWith({ status: t.id, page: null })}
+          class:list={['btn', 'btn-sm', status === t.id ? 'btn-primary' : 'btn-ghost']}
+          aria-current={status === t.id ? 'page' : undefined}
+        >
+          {t.label}
+        </a>
+      ))}
+    </nav>
+
+    {connections.length > 1 && (
+      <form method="get" class="controls">
+        <input type="hidden" name="status" value={status} />
+        <label>
+          <span>Cuenta</span>
+          <select name="connection" class="select select-sm select-bordered">
+            <option value="todas" selected={todas}>Todas las cuentas</option>
+            {connections.map((c) => <option value={c.id} selected={!todas && c.id === connectionId}>{connectionName(c)}</option>)}
+          </select>
+        </label>
+        <button type="submit" class="sr-only">Filtrar</button>
+      </form>
+    )}
+  </div>
+
+  {cargado && (
+    <>
+      <div class="results-head">
+        <span class="muted">{formatTotal(total)} {total === 1 ? 'alerta' : 'alertas'}</span>
+        {totalPages > 1 && (
+          <nav class="pager" aria-label="Paginación">
+            <a class="btn btn-xs btn-ghost" href={hrefWith({ page: page - 1 })} aria-disabled={page <= 1 ? 'true' : undefined} aria-label="Página anterior">←</a>
+            <span class="muted">Página {page} de {totalPages}</span>
+            <a class="btn btn-xs btn-ghost" href={hrefWith({ page: page + 1 })} aria-disabled={page >= totalPages ? 'true' : undefined} aria-label="Página siguiente">→</a>
+          </nav>
+        )}
+      </div>
+
+      {filas.length === 0 && <p class="card empty muted">No hay alertas con este filtro.</p>}
+
+      <ul class="lista">
+        {filas.map((f) => {
+          const d = leerDetalle(f.detalle);
+          const cuenta = cuentaDe(f.meliConnectionId);
+          return (
+            <li class:list={['card', 'item', { urgente: f.urgente }]}>
+              <div class="meta">
+                {f.urgente && <span class="badge badge-error">Urgente</span>}
+                <strong>{d.caso ? ETIQUETA_CASO[d.caso] : 'Alerta de precio'}</strong>
+                <span class="muted">{f.publicacionId ?? 'Sin publicación'}</span>
+                {todas && cuenta && <span class="muted">{connectionName(cuenta)}</span>}
+                {status === 'todas' && f.status === 'pendiente' && <span class="badge badge-warning">Pendiente</span>}
+                {f.questionId && (
+                  <a href={`/preguntas/${f.questionId}${f.meliConnectionId ? `?connection=${f.meliConnectionId}` : ''}`}>Ver pregunta</a>
+                )}
+              </div>
+
+              <dl class="precios">
+                <div><dt>Precio en ML</dt><dd>{formatImporte(d.precioMl)}</dd></div>
+                <div><dt>Precio ERP{d.listaCodigo && ` (lista ${d.listaCodigo})`}</dt><dd>{formatImporte(d.precioErp)}</dd></div>
+                <div>
+                  <dt>Seguro</dt>
+                  <dd>{d.seguro ? `${d.seguro.codigo} · ${formatImporte(d.seguro.importe)}` : d.seguro === null ? 'sin seguro' : '—'}</dd>
+                </div>
+                <div><dt>Precio esperado</dt><dd>{formatImporte(d.precioEsperado)}</dd></div>
+                <div><dt>Diferencia</dt><dd>{formatDiferencia(d.diferencia)} ({formatDiferenciaPct(d.diferenciaPct)})</dd></div>
+              </dl>
+
+              <div class="pie">
+                <span class="muted">
+                  {formatTotal(f.ocurrencias)} {f.ocurrencias === 1 ? 'pregunta' : 'preguntas'} · creada {formatDate(f.creadoEn.toISOString())}
+                  {f.actualizadoEn && ` · actualizada ${formatDate(f.actualizadoEn.toISOString())}`}
+                </span>
+                {f.status === 'pendiente' ? (
+                  <form method="post" action="/api/alertas" class="acciones">
+                    <input type="hidden" name="id" value={f.id} />
+                    <input type="hidden" name="volver" value={volver} />
+                    <button type="submit" name="accion" value="resuelta" class="btn btn-sm btn-primary">Resuelta</button>
+                    <button type="submit" name="accion" value="descartada" class="btn btn-sm btn-ghost">Descartar</button>
+                  </form>
+                ) : (
+                  <span class="muted">
+                    {f.status === 'resuelta' ? 'Resuelta' : 'Descartada'} por {f.resueltoPor ?? 'alguien'} · {formatDate(f.resueltoEn?.toISOString())}
+                  </span>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  )}
+</Layout>
+
+<script>
+  document.querySelectorAll<HTMLSelectElement>('form.controls select').forEach((el) =>
+    el.addEventListener('change', () => el.form?.requestSubmit()),
+  );
+</script>
+
+<style>
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0 12px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0; }
+  .alert { margin-bottom: 12px; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .filtros { display: flex; gap: 4px; flex-wrap: wrap; }
+  .controls label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+  .results-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 13px; }
+  .pager { display: flex; align-items: center; gap: 6px; }
+  .empty { padding: 32px; text-align: center; }
+  .lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .item { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+  .item.urgente { border-color: var(--no); border-left-width: 4px; }
+  .meta { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; font-size: 14px; }
+  .precios { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 0; }
+  .precios dt { font-size: 12px; color: var(--text-muted); }
+  .precios dd { margin: 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .pie { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+  .acciones { display: flex; gap: 6px; margin: 0; }
+</style>

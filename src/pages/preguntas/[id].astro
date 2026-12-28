@@ -6,6 +6,8 @@ import { getArticuloDePublicacion, type ResultadoArticulo } from '../../lib/serv
 import { ApiError, getBuyerHistory, getConnections, getQuestion } from '../../lib/ml-api';
 import { connectionName } from '../../lib/accounts';
 import { agentStatusOf, getAgentResponses, type AgentResponseMap } from '../../lib/agent-responses';
+import { ETIQUETA_CASO, formatDiferencia, formatDiferenciaPct, formatImporte, leerDetalle } from '../../lib/alertas';
+import { alertasPorIds, type FilaAlerta } from '../../lib/server/alertas-db';
 import { conversacion } from '../../lib/historial';
 import { formatDate } from '../../lib/format';
 import { ML_RESPUESTA_PUBLICA } from 'astro:env/server';
@@ -56,6 +58,15 @@ const agentMap: AgentResponseMap = agentResult.status === 'fulfilled' ? agentRes
 const historyAgentMap: AgentResponseMap = history?.length ? await getAgentResponses(history.map((h) => h.id)) : new Map();
 const items = q ? conversacion(q, history, new Map([...historyAgentMap, ...agentMap])) : [];
 const agentStatus = q ? agentStatusOf(agentMap, q) : 'sin_responder';
+// El aviso de alerta en cada respuesta que la trajo. Si la base falla, el detalle sale sin él.
+const alertas = new Map<string, FilaAlerta>();
+try {
+  const ids = items.flatMap((i) => (i.agent?.alertaId ? [i.agent.alertaId] : []));
+  for (const a of await alertasPorIds(ids)) alertas.set(a.id, a);
+} catch (err) {
+  console.error('[pregunta] alertas', err);
+}
+const alertasHref = `/alertas${connection ? `?connection=${connection}` : ''}`;
 const account =
   connectionsResult.status === 'fulfilled'
     ? connectionsResult.value.connections.find((c) => c.id === connection)
@@ -131,6 +142,8 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
             <ol class="conv" aria-label="Preguntas de este cliente en esta publicación">
               {items.map(({ question: h, estado, accionable, agent }) => {
                 const aqui = h.id === q.id;
+                const alerta = agent?.alertaId ? alertas.get(agent.alertaId) : undefined;
+                const precio = alerta && leerDetalle(alerta.detalle);
                 return (
                   <li class:list={['conv-item', { accionable, aqui }]} id={`q-${h.id}`} data-qid={h.id}>
                     <div class="msg buyer-msg">
@@ -162,6 +175,18 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
                         </details>
                         <span class="time">{formatDate(agent.revisadoEn)}</span>
                       </div>
+                    )}
+
+                    {alerta && precio && (
+                      <p class:list={['aviso-alerta', { urgente: alerta.urgente }]} role="note">
+                        <strong>⚠ {alerta.urgente ? 'Alerta de precio urgente' : 'Alerta de precio'}{precio.caso && `: ${ETIQUETA_CASO[precio.caso]}`}</strong>
+                        {alerta.status !== 'pendiente' && ` (${alerta.status})`}
+                        <span>
+                          Precio en ML {formatImporte(precio.precioMl)} · esperado {formatImporte(precio.precioEsperado)} · diferencia{' '}
+                          {formatDiferencia(precio.diferencia)} ({formatDiferenciaPct(precio.diferenciaPct)})
+                        </span>
+                        <a href={alertasHref} target={embed ? '_top' : undefined}>Ver alertas</a>
+                      </p>
                     )}
 
                     {h.id === errorQid && respuestaOk && (
@@ -438,6 +463,8 @@ const errorQid = items.some((i) => i.question.id === respuestaQ) ? respuestaQ : 
   .day, .system { align-self: center; margin: 8px 0; font-size: 12px; color: var(--text-muted); text-align: center; }
   .day { padding: 2px 10px; border-radius: 999px; background: rgb(var(--alpha-1)); }
   .system.ok { color: var(--si); font-weight: 500; }
+  .aviso-alerta { align-self: stretch; display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0; padding: 8px 12px; border: 1px solid var(--revision); border-radius: 10px; font-size: 13px; }
+  .aviso-alerta.urgente { border-color: var(--no); }
 
   /* Burbujas de Chatwoot (components-next/message): comprador en gris,
      vendedor en azul, lo del agente como nota privada (ámbar). Sin borde; la
