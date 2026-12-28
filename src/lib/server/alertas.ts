@@ -13,6 +13,8 @@ export interface OrigenAlerta {
   meliConnectionId: number | null;
   /** La fila de `respuesta_agente` si quedó pendiente; null si no se registró o ya estaba resuelta. */
   respuestaId: string | null;
+  /** La nota de Chatwoot de este envío (ver `NuevaAlerta.cwMessageId`). */
+  cwMessageId: number | null;
 }
 
 /** Guarda (o actualiza la pendiente de la misma publicación) y devuelve su id. */
@@ -25,6 +27,7 @@ export async function registrarAlerta(alerta: AlertaPrecio, origen: OrigenAlerta
     urgente: alerta.urgente,
     detalle: alerta,
     respuestaId: origen.respuestaId,
+    cwMessageId: origen.cwMessageId,
   });
   return id;
 }

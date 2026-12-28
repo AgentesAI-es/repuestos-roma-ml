@@ -248,6 +248,7 @@ test('con alerta: la guarda después del registro, con la publicación, la pregu
     questionId: '13662962403',
     meliConnectionId: 8,
     respuestaId: 'fila-1',
+    cwMessageId: 46816,
   });
   expect(registro.mock.invocationCallOrder[0]).toBeLessThan(alertas.mock.invocationCallOrder[0]!);
 });

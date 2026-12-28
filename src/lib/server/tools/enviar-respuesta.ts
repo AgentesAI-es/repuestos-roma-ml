@@ -159,6 +159,7 @@ export const enviarRespuesta: Tool = {
           questionId,
           meliConnectionId,
           respuestaId: registro && registro.resultado !== 'ya_resuelta' ? registro.id : null,
+          cwMessageId: id,
         });
       } catch (err) {
         console.error(`enviar_respuesta: alerta de precio de ${publicacionId ?? 'publicación sin id'} no guardada`, err);

@@ -533,6 +533,7 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
       urgente: false,
       detalle: detalle(-1500),
       respuestaId: null,
+      cwMessageId: null,
       ...extra,
     });
 
@@ -583,13 +584,48 @@ describe.skipIf(!TEST_DATABASE_URL)('respuesta_agente en Postgres', () => {
 
     test('vincula la respuesta pendiente (alerta_id); una ya resuelta no se toca', async () => {
       const { id: pendiente } = await registrarEnvio(envio('9311', { meliConnectionId: AL }));
-      const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL5', { respuestaId: pendiente }));
+      const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL5', { respuestaId: pendiente, cwMessageId: 100 }));
       expect(await repo.filaPorId(pendiente)).toMatchObject({ alertaId });
 
       const { id: resuelta } = await registrarEnvio(envio('9312', { meliConnectionId: AL }));
       await repo.tomarPendiente(resuelta, { status: 'aprobado', texto: 'Sí', revisadoPor: 'Ana', revisadoEn: new Date() });
-      await alertasRepo.guardarAlerta(nueva('MLA-AL6', { respuestaId: resuelta }));
+      await alertasRepo.guardarAlerta(nueva('MLA-AL6', { respuestaId: resuelta, cwMessageId: 100 }));
       expect(await repo.filaPorId(resuelta)).toMatchObject({ alertaId: null });
+    });
+
+    test('reemplazar la pendiente (reenvío) borra el alerta_id: la nueva propuesta solo lleva alerta si la trajo', async () => {
+      const { id } = await registrarEnvio(envio('9321', { meliConnectionId: AL, cwMessageId: 500 }));
+      const { id: alertaId } = await alertasRepo.guardarAlerta(nueva('MLA-AL7', { respuestaId: id, cwMessageId: 500 }));
+      expect(await repo.filaPorId(id)).toMatchObject({ alertaId });
+      await registrarEnvio(envio('9321', { meliConnectionId: AL, cwMessageId: 501, respuestaPropuesta: 'Otra' }));
+      expect(await repo.filaPorId(id)).toMatchObject({ alertaId: null, cwMessageId: 501 });
+    });
+
+    test('no vincula si la pendiente ya es de otro envío (otro cw_message_id)', async () => {
+      const { id } = await registrarEnvio(envio('9322', { meliConnectionId: AL, cwMessageId: 600 }));
+      await registrarEnvio(envio('9322', { meliConnectionId: AL, cwMessageId: 601 }));
+      await alertasRepo.guardarAlerta(nueva('MLA-AL8', { respuestaId: id, cwMessageId: 600 }));
+      expect(await repo.filaPorId(id)).toMatchObject({ alertaId: null });
+    });
+
+    test('alertasPorIds acepta los mismos ids que alertaPorId (mayúsculas incluidas)', async () => {
+      const { id } = await alertasRepo.guardarAlerta(nueva('MLA-AL9'));
+      expect((await alertasRepo.alertaPorId(id.toUpperCase()))?.id).toBe(id);
+      expect((await alertasRepo.alertasPorIds([id.toUpperCase(), 'basura'])).map((f) => f.id)).toEqual([id]);
+    });
+
+    test('dedupe concurrente: una sola pendiente y ocurrencias = N', async () => {
+      const res = await Promise.all(Array.from({ length: 10 }, () => alertasRepo.guardarAlerta(nueva('MLA-CC'))));
+      expect(res.filter((r) => r.creada)).toHaveLength(1);
+      expect(new Set(res.map((r) => r.id)).size).toBe(1);
+      expect((await alertasRepo.alertaPorId(res[0]!.id))!.ocurrencias).toBe(10);
+    });
+
+    test('sin publicación no hay dedupe: cada una crea la suya', async () => {
+      const a = await alertasRepo.guardarAlerta(nueva(null));
+      const b = await alertasRepo.guardarAlerta(nueva(null));
+      expect(b.creada).toBe(true);
+      expect(b.id).not.toBe(a.id);
     });
 
     test('listar: filtra por status y cuenta, urgentes primero, con total', async () => {

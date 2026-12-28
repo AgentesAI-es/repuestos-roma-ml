@@ -45,6 +45,11 @@ export interface NuevaAlerta {
   detalle: Record<string, unknown>;
   /** La respuesta que la trajo: se vincula (`respuesta_agente.alerta_id`) solo si sigue pendiente. */
   respuestaId: string | null;
+  /**
+   * La nota de Chatwoot de ese envío: se vincula solo si la pendiente sigue siendo
+   * la de este envío (otro reenvío en el medio la reemplazó y borró el link).
+   */
+  cwMessageId: number | null;
 }
 
 /**
@@ -55,6 +60,10 @@ export interface NuevaAlerta {
 export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; creada: boolean }> {
   const sql = await db();
   return sql.begin(async (tx) => {
+    // Se corre después de mandar la nota: no puede quedarse esperando un lock
+    // más que la respuesta de la tool (el agente reintentaría y la duplicaría).
+    await tx`SET LOCAL lock_timeout = '2s'`;
+    await tx`SET LOCAL statement_timeout = '4s'`;
     const [fila] = await tx<{ id: string; creada: boolean }[]>`
       INSERT INTO alerta (tipo, publicacion_id, question_id, meli_connection_id, urgente, detalle)
       VALUES (${a.tipo}, ${a.publicacionId}, ${a.questionId}, ${a.meliConnectionId}, ${a.urgente}, ${tx.json(a.detalle as never)})
@@ -66,10 +75,10 @@ export async function guardarAlerta(a: NuevaAlerta): Promise<{ id: string; cread
         ocurrencias = alerta.ocurrencias + 1,
         actualizado_en = now()
       RETURNING id::text AS id, (xmax = 0) AS creada`;
-    if (a.respuestaId) {
+    if (a.respuestaId && a.cwMessageId) {
       await tx`
         UPDATE respuesta_agente SET alerta_id = ${fila!.id}
-        WHERE id = ${a.respuestaId} AND status = 'pendiente'`;
+        WHERE id = ${a.respuestaId} AND status = 'pendiente' AND cw_message_id = ${a.cwMessageId}`;
     }
     return fila!;
   }) as Promise<{ id: string; creada: boolean }>;
@@ -83,7 +92,8 @@ export async function alertaPorId(id: string): Promise<FilaAlerta | null> {
 }
 
 export async function alertasPorIds(ids: string[]): Promise<FilaAlerta[]> {
-  const validos = ids.filter((id) => UUID.test(id));
+  // Postgres devuelve los uuid en minúsculas: se comparan igual que en alertaPorId.
+  const validos = ids.filter((id) => UUID.test(id)).map((id) => id.toLowerCase());
   if (!validos.length) return [];
   const sql = await db();
   return sql<FilaAlerta[]>`SELECT ${sql.unsafe(COLUMNAS)} FROM alerta WHERE id::text IN ${sql(validos)}`;

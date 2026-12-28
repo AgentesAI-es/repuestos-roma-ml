@@ -79,6 +79,8 @@ export async function insertarOActualizarPendiente(e: NuevoEnvio): Promise<{ id:
       cw_message_id = EXCLUDED.cw_message_id,
       meli_connection_id = EXCLUDED.meli_connection_id,
       revision_pedida = EXCLUDED.revision_pedida,
+      -- La propuesta nueva lleva alerta solo si la trajo (enviar_respuesta la vincula después).
+      alerta_id = NULL,
       actualizado_en = now()
     WHERE respuesta_agente.status = 'pendiente'
     RETURNING id::text AS id, (xmax = 0) AS creada`;

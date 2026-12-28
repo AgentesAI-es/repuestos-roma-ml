@@ -22,10 +22,10 @@ const alerta = {
 
 test('registrarAlerta: guarda tipo, urgente y el detalle tal cual, con el origen', async () => {
   vi.mocked(repo.guardarAlerta).mockResolvedValue({ id: 'a1', creada: true });
-  const id = await registrarAlerta(alerta, { publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, respuestaId: 'r1' });
+  const id = await registrarAlerta(alerta, { publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, respuestaId: 'r1', cwMessageId: 7 });
   expect(id).toBe('a1');
   expect(repo.guardarAlerta).toHaveBeenCalledWith({
-    tipo: 'precio', publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, urgente: true, detalle: alerta, respuestaId: 'r1',
+    tipo: 'precio', publicacionId: 'MLA1', questionId: '1', meliConnectionId: 8, urgente: true, detalle: alerta, respuestaId: 'r1', cwMessageId: 7,
   });
 });
 
